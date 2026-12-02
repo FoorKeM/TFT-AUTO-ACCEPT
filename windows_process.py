@@ -192,6 +192,7 @@ class DirectoryChangeWait:
         self.handles = []
         self.pending = False
         self.process_exited = False
+        self.timed_out = False
         self.buffer = ctypes.create_string_buffer(4096)
         try:
             self.directory = kernel32.CreateFileW(
@@ -257,9 +258,11 @@ class DirectoryChangeWait:
         if timeout is not None and (not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout < 0):
             raise ValueError("Espera nativa inválida")
         milliseconds = INFINITE if timeout is None else min(INFINITE - 1, math.ceil(timeout * 1000))
+        self.timed_out = False
         result = kernel32.WaitForMultipleObjects(len(values), handles, False, milliseconds)
         if result == 258:  # WAIT_TIMEOUT: recoger también el I/O pendiente.
             self.process_exited = False
+            self.timed_out = True
             self._complete(cancel=True)
             return False
         if result not in range(len(values)):

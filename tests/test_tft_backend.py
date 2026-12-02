@@ -264,6 +264,64 @@ class TFTBackendTests(unittest.TestCase):
                 self.assert_error("auth", lambda: self.client.read_player(self.cancelled))
         self.session.request.assert_not_called()
 
+    def party_missing(self, membership=(SUBJECT, PARTY)):
+        self.membership = Mock(return_value=membership)
+        self.client = TFTBackendClient(HOST, SUBJECT, self.provider, session_factory=self.factory,
+                                       membership_provider=self.membership)
+        self.addCleanup(self.client.close)
+        return response(400, {"httpStatus": 400, "errorCode": "PARTY_NOT_FOUND"})
+
+    def test_party_not_found_uses_own_tft_membership_and_same_token_then_posts(self):
+        missing = self.party_missing()
+        self.session.request.side_effect = [missing, response(data={"availableQueueIds": [], "partyRestrictions": []}),
+                                            response(204)]
+        guard = Mock(return_value=True)
+        self.client.accept(self.cancelled, before_post=guard)
+        guard.assert_called_once()
+        calls = self.session.request.call_args_list
+        self.assertEqual([call.args for call in calls], [
+            ("GET", f"https://{HOST}/parties-ledge/v1/players/{SUBJECT}"),
+            ("GET", f"https://{HOST}/parties-ledge/v1/parties/{PARTY}/restrictions"),
+            ("POST", f"https://{HOST}/team-builder-ledge/v3/indicateAfkReadiness"),
+        ])
+        self.provider.assert_called_once_with(self.cancelled)
+        self.assertTrue(all(call.kwargs["headers"]["Authorization"] == "Bearer opaque-own-gaps-token"
+                            for call in calls))
+        missing.close.assert_called()
+
+    def test_party_not_found_without_valid_membership_never_posts(self):
+        restrictions = {"availableQueueIds": [], "partyRestrictions": []}
+        for membership, kind, gets in ((None, "http", 1), ((OTHER, PARTY), "auth", 1), ((SUBJECT, "bad"), "data", 1),
+                                       ("bad", "data", 1)):
+            with self.subTest(membership=membership):
+                self.session.reset_mock()
+                self.session.request.side_effect = [self.party_missing(membership), response(data=restrictions)]
+                self.assert_error(kind, lambda: self.client.accept(self.cancelled))
+                self.assertEqual(self.session.request.call_count, gets)
+
+    def test_party_not_found_for_stale_membership_or_bad_restrictions_never_posts(self):
+        cases = ((response(400, {"errorCode": "PARTY_NOT_FOUND"}), "http"), (response(403), "auth"),
+                 (response(data=[]), "data"), (response(data={"other": 1}), "data"))
+        for second, kind in cases:
+            with self.subTest(kind=kind, status=second.status_code):
+                self.session.reset_mock()
+                self.session.request.side_effect = [self.party_missing(), second]
+                self.assert_error(kind, lambda: self.client.accept(self.cancelled))
+                self.assertEqual(self.session.request.call_count, 2)
+
+    def test_other_400_errors_and_missing_provider_keep_http_classification(self):
+        for data in ({"errorCode": "OTHER"}, None, ValueError("secret")):
+            with self.subTest(data=type(data).__name__):
+                reply = response(400, data if isinstance(data, dict) else {})
+                if isinstance(data, Exception):
+                    reply.json.side_effect = data
+                self.session.request.side_effect = None
+                self.session.request.return_value = reply
+                error = self.assert_error("http", lambda: self.client.read_player(self.cancelled))
+                self.assertEqual(error.status, 400)
+        self.session.request.return_value = response(400, {"errorCode": "PARTY_NOT_FOUND"})
+        self.assert_error("http", lambda: self.client.read_player(self.cancelled))
+
     def test_close_is_idempotent_and_never_reopens_a_worker_session(self):
         self.client.read_player(self.cancelled)
         self.client.read_player(self.cancelled)

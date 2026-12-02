@@ -30,6 +30,11 @@ UI_POLL_INTERVAL_MS = 250
 SHUTDOWN_TIMEOUT = 5.0
 GAME_PHASES = frozenset(("GameStart", "InProgress", "Reconnect"))
 GAME_PAUSED_MESSAGE = "En partida. Autoaceptación en pausa."
+GAME_ACCEPTED_PAUSED_MESSAGE = "Aceptada ✓ por el servidor. En partida: en pausa."
+ACCEPTED_MESSAGE = "¡Aceptada! Esperando jugadores..."
+ACCEPT_SENT_MESSAGE = "Aceptación enviada. Confirmando con el servidor..."
+# TFT no cambia su modal ante una aceptación externa; avisarlo en la ventana.
+SERVER_CONFIRMED_MESSAGE = "Aceptada ✓ Confirmada por el servidor.\nTFT puede seguir mostrando el contador."
 BACKGROUND = "#212121"
 PHASE_MESSAGES = {
     "Lobby": ("Esperando en la sala...", "white", 1.0),
@@ -69,6 +74,8 @@ class Confirmation:
     last_response: str | None = None
     deadline: float | None = None
     accepted: bool = False
+    sent: bool = False  # La aceptación la envió el bot, no el jugador.
+    server_confirmed: bool = False
     attempts: int = 0
     retry_at: float | None = None
     failure: str | None = None
@@ -388,7 +395,7 @@ class AutoAcceptApp:
             self._emit(activation, "La confirmación ya no está disponible.", "gray")
             return READY_INTERVAL
         if current.accepted:
-            self._emit(activation, "¡Aceptada! Esperando jugadores...", "#00ff00")
+            self._emit_accepted(client, activation, current)
             return READY_INTERVAL
         if ready.response == "Declined":
             current.deadline = None
@@ -432,10 +439,30 @@ class AutoAcceptApp:
                 if error.kind in ("auth", "connection"):
                     client.disconnect()
         else:
-            current.accepted = True
+            current.accepted = current.sent = True
             LOG.info("Aceptación enviada correctamente")
-            self._emit(activation, "¡Aceptada! Esperando jugadores...", "#00ff00")
+            self._emit_accepted(client, activation, current)
         return READY_INTERVAL
+
+    @staticmethod
+    def _server_confirmed(client):
+        check = getattr(client, "accept_confirmed", None)
+        try:
+            return check() if callable(check) else None
+        except (LCUError, OSError):
+            return None
+
+    def _emit_accepted(self, client, activation, current):
+        confirmed = self._server_confirmed(client) if current.sent else None
+        if confirmed is True:
+            if not current.server_confirmed:
+                current.server_confirmed = True
+                LOG.info("Aceptación confirmada por el servidor")
+            self._emit(activation, SERVER_CONFIRMED_MESSAGE, "#00ff00")
+        elif confirmed is False:
+            self._emit(activation, ACCEPT_SENT_MESSAGE, "#ffd54f")
+        else:
+            self._emit(activation, ACCEPTED_MESSAGE, "#00ff00")
 
     def _pause_for_game(self, client, activation):
         waiter = None
@@ -451,9 +478,18 @@ class AutoAcceptApp:
                 if activation.cancelled.is_set():
                     return True
                 activation.game_wait = waiter
+            # La partida suele empezar a los pocos instantes de aceptar, con el
+            # modal de TFT aún visible: conservar el aviso de confirmación.
+            accepted = self.confirmation.sent and (
+                self.confirmation.server_confirmed or self._server_confirmed(client) is True)
+            if accepted and not self.confirmation.server_confirmed:
+                LOG.info("Aceptación confirmada por el servidor")
             self.confirmation = Confirmation()
             client.disconnect()  # Libera conexiones; al volver valida credenciales.
-            self._emit(activation, GAME_PAUSED_MESSAGE, "gray")
+            if accepted:
+                self._emit(activation, GAME_ACCEPTED_PAUSED_MESSAGE, "#00ff00")
+            else:
+                self._emit(activation, GAME_PAUSED_MESSAGE, "gray")
             LOG.info("Partida detectada; consultas en pausa")
             waiter.wait()
             if not activation.cancelled.is_set():

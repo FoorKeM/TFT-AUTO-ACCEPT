@@ -74,6 +74,62 @@ class GamePauseTests(unittest.TestCase):
         self.assertEqual(self.client.accepts, [1, 601])
         self.assertTrue(waiter.closed)
 
+    def texts(self):
+        return [message[1] for message in list(self.app.messages.queue)]
+
+    def test_bot_acceptance_reports_server_confirmation_then_keeps_it_while_paused(self):
+        self.client.accept_confirmed = lambda: self.clock.now >= 1.5
+        self.client.phase_effect = lambda: "InProgress" if 2.5 <= self.clock.now < 600 else "ReadyCheck"
+        self.client.ready = lambda: module.ReadyCheck("InProgress", "None", None)
+        waiter = FakeWait(self.app.deactivate)
+        self.find.side_effect = [None, waiter]
+        with self.assertLogs("tft_auto_accept", level="INFO") as logs:
+            self.app._run_activation(self.client, self.activation)
+        self.assertEqual(self.client.accepts, [1])
+        texts = self.texts()
+        sent = texts.index(module.ACCEPT_SENT_MESSAGE)
+        confirmed = texts.index(module.SERVER_CONFIRMED_MESSAGE)
+        paused = texts.index(module.GAME_ACCEPTED_PAUSED_MESSAGE)
+        self.assertLess(sent, confirmed)
+        self.assertLess(confirmed, paused)
+        self.assertNotIn(module.GAME_PAUSED_MESSAGE, texts)
+        self.assertEqual(sum("confirmada por el servidor" in line for line in logs.output), 1)
+
+    def test_confirmation_seen_only_at_game_start_still_marks_pause(self):
+        self.client.accept_confirmed = lambda: self.clock.now >= 2
+        self.client.phase_effect = lambda: "InProgress" if 1.4 <= self.clock.now < 600 else "ReadyCheck"
+        self.client.ready = lambda: module.ReadyCheck("InProgress", "None", None)
+        waiter = FakeWait(self.app.deactivate)
+        calls = [None, waiter]
+        def find():
+            item = calls.pop(0)
+            if item is waiter:  # El servidor confirma justo al empezar la partida.
+                self.clock.now = max(self.clock.now, 2)
+            return item
+        self.find.side_effect = find
+        self.app._run_activation(self.client, self.activation)
+        self.assertIn(module.GAME_ACCEPTED_PAUSED_MESSAGE, self.texts())
+
+    def test_manual_unconfirmed_or_legacy_acceptance_keeps_previous_messages(self):
+        cases = (("manual", lambda: True, "Accepted"), ("pending", lambda: False, "None"),
+                 ("legacy", None, "None"))
+        for name, confirmed, response in cases:
+            with self.subTest(name=name):
+                self.setUp()
+                if confirmed is not None:
+                    self.client.accept_confirmed = confirmed
+                self.client.phase_effect = lambda: "InProgress" if 2.5 <= self.clock.now < 600 else "ReadyCheck"
+                self.client.ready = lambda: module.ReadyCheck("InProgress", response, None)
+                waiter = FakeWait(self.app.deactivate)
+                self.find.side_effect = [None, waiter]
+                self.app._run_activation(self.client, self.activation)
+                texts = self.texts()
+                self.assertNotIn(module.SERVER_CONFIRMED_MESSAGE, texts)
+                self.assertNotIn(module.GAME_ACCEPTED_PAUSED_MESSAGE, texts)
+                self.assertIn(module.GAME_PAUSED_MESSAGE, texts)
+                expected = module.ACCEPT_SENT_MESSAGE if name == "pending" else module.ACCEPTED_MESSAGE
+                self.assertIn(expected, texts)
+
     def test_all_game_phases_wait_until_process_exits(self):
         for phase in module.GAME_PHASES:
             with self.subTest(phase=phase):

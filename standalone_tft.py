@@ -180,7 +180,8 @@ class StandaloneTFTClient:
         if self.auth.subject != info[1]:
             raise LCUError("auth")
         if self.backend is None:
-            self.backend = self.backend_factory(info[0], info[1], self._backend_token)
+            self.backend = self.backend_factory(info[0], info[1], self._backend_token,
+                                                membership_provider=self._tft_membership)
         try:
             self.backend.read_player(cancelled)
         except LCUError:
@@ -193,6 +194,9 @@ class StandaloneTFTClient:
         self.pending_reason = "connected"
         LOG.info("Conexión interna de TFT lista")
         return True
+
+    def _tft_membership(self):
+        return getattr(self.reader, "tft_membership", None)
 
     def _backend_token(self, cancelled):
         self._check(cancelled)
@@ -258,6 +262,14 @@ class StandaloneTFTClient:
             raise
         self.accepted_id = expected
         self._check(cancelled)
+
+    def accept_confirmed(self):
+        """True si el servidor confirmó la última aceptación enviada por el bot.
+
+        Usa el estado ya leído del registro: no hace peticiones de red.
+        """
+        return (self.accepted_id is not None
+                and getattr(self.reader, "server_confirmed_id", None) == self.accepted_id)
 
     def pause_wait(self):
         if self.reader.phase == "InProgress" and self.process_id is not None:
@@ -336,6 +348,12 @@ class AutoAcceptClient:
 
     def accept(self, cancelled):
         return self._client(cancelled).accept(cancelled)
+
+    def accept_confirmed(self):
+        """True/False con el TFT independiente; None si el cliente no lo admite."""
+        if self.active is self.standalone and self.standalone is not None:
+            return self.standalone.accept_confirmed()
+        return None
 
     def _client(self, cancelled):
         if cancelled.is_set():

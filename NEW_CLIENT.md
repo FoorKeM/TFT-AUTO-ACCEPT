@@ -24,6 +24,24 @@ La nueva validación comprueba el PUUID propio, los UUID de las membresías y su
 
 El token predeterminado del Riot Client y su autorización específica de TFT tampoco deben confundirse: en la prueba actual, el primero devolvió 403 y la autorización específica permitió leer la membresía TFT y aceptar una práctica.
 
+## Cliente actualizado — 2 de diciembre de 2026
+
+TFT se inicia ahora mediante `TFTClient.exe`, que lanza `TFTClient-Win64-Shipping.exe`. El juego gestiona internamente su autorización RSO; en Riot Client la autorización `teamfighttactics-client` aparece después de solicitarla con `keepAlive: false`, como ya hacía la aplicación. El formato de los eventos del lobby no cambió.
+
+Con TFT en la sala y una party TFT propia activa, `GET /parties-ledge/v1/players/{puuid}` respondió `400 PARTY_NOT_FOUND` de forma persistente. El juego no utiliza esa consulta: actualiza su jugador mediante `PUT` y recibe el estado de parties por RMS (`parties/v1/notifications/tft`). Esa notificación contenía `parties[]` con la membresía propia `partyProduct: tft` y `currentParty.product: tft`.
+
+Solo cuando el GET del jugador devuelve `PARTY_NOT_FOUND`, la aplicación hace lo siguiente:
+
+1. Lee la última notificación RMS de parties del registro del juego. Exige un único PUUID propio coincidente, UUID válidos, sin duplicados ni miembros ajenos, y una sola membresía TFT, coherente con `currentParty` cuando esta es TFT. El payload no se conserva ni se registra.
+2. Con el mismo token que enviará la aceptación, consulta `GET /parties-ledge/v1/parties/{partyId}/restrictions`. En la prueba de solo lectura respondió 200 para la party real y `400 PARTY_NOT_FOUND` para un identificador inventado.
+3. Si cualquiera de los pasos falla, mantiene el error y no envía la aceptación.
+
+`GET /parties-ledge/v1/parties/{partyId}` y otras variantes respondieron 403, por eso no se utilizan.
+
+**Confirmación del servidor.** Tras la aceptación por API, el servidor envió por RMS `teambuilder/v1/tbdGameDtoV1/tft` con `phaseName: CHAMPION_SELECT` y el mismo `contextId` del `AFK_CHECK`. Con aceptación manual se observó lo mismo. La aplicación asocia ese `contextId` al aviso pendiente y solo muestra «confirmada» para el aviso que ella misma envió. El modal de TFT no reacciona a una aceptación externa: en la prueba siguió mostrando el contador hasta la carga, aunque la partida estaba confirmada desde los 2,1 s.
+
+**Pausa.** En la primera prueba del día el EXE quedó en pausa tras volver a la sala y no anotó ningún error; Salir lo liberó correctamente. No se reprodujo: los avisos de Windows llegaron con cada escritura del registro en pruebas posteriores. Se añadió una relectura local cada 15 s mientras no llegan avisos, que anota cuándo detecta el fin de la partida sin aviso. La conexión real de solo lectura con TFT ya abierto quedó lista con esta validación; no se buscó ni aceptó ninguna partida en esa comprobación.
+
 ## Contrato de confirmación
 
 La ruta observada en el cliente y comprobada en las pruebas reales es:
