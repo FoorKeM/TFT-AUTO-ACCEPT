@@ -1,15 +1,11 @@
-# TFT AUTO-ACCEPT — Conexión interna sin reiniciar TFT
+# TFT AUTO-ACCEPT — Compatibilidad con el cliente de TFT actualizado
 
-- Puede abrirse y activarse con TFT ya iniciado. Recupera la autorización específica desde Riot Client; no depende de capturar el arranque del juego.
-- Retirados proxy SDK, preparación YAML, WAMP, cache de funnel, PyYAML y websocket-client.
-- Corregido un falso positivo de la investigación: `currentParty` puede mostrar LoL mientras `parties[]` contiene la membresía propia de TFT. Se valida esa membresía antes del POST.
-- Conserva aceptación interna sin ratón, teclado, capturas ni OCR; ventana compacta, bandeja, espera fija de un segundo, cancelación, pausa nativa y cierre de sus procesos.
-- Un envío incierto no se duplica, tampoco al desactivar/reactivar. Se conserva el adaptador LCU anterior.
+- Corregido: con el nuevo lanzador de TFT (`TFTClient.exe`), la consulta del jugador podía responder `400 PARTY_NOT_FOUND` aunque hubiera una party TFT activa. La aplicación no llegaba a conectar y mostraba «El cliente devolvió un error HTTP».
+- Ante ese error, valida la membresía TFT propia con la notificación de parties que el juego recibe y anota en su registro. Después comprueba esa party con el mismo token antes de aceptar. Si los datos son ajenos, ambiguos o están desactualizados, no se acepta.
+- Nuevo: la ventana muestra «Aceptada ✓ Confirmada por el servidor» cuando el servidor de Riot registra la aceptación. TFT no actualiza su propio aviso ante una aceptación por API y puede seguir mostrando el contador hasta la pantalla de carga; la partida ya está aceptada.
+- Más robusto: durante la partida, si Windows no avisa de cambios en el registro de TFT, la aplicación lo vuelve a leer cada 15 segundos (lectura local, sin consultas de red). En una prueba anterior quedó en pausa al volver a la sala; ese caso ya no la deja bloqueada.
+- Sin cambios en el resto: aceptación solo por API interna, espera fija de un segundo, un envío por confirmación, pausa nativa durante la partida y cierre de sus procesos sin cerrar TFT.
 
-La API RSO recuperada desde Riot Client aceptó una práctica de Tictoco (cola 1220): respuesta 200 y comienzo de partida comprobado. El trabajador completo anterior con GAPS también realizó una aceptación única y entró en pausa nativa. Las aceptaciones automatizadas de las pruebas unitarias son simuladas.
-
-**Ejecutable actualizado validado:** se abrió con TFT ya iniciado, conectó sin cache del SDK ni reiniciar el cliente, aceptó automáticamente una práctica con un único envío y entró en pausa al comenzar. Salir terminó sus dos procesos y conservó abierto el mismo proceso de TFT.
-
-Publicación limpia: sin credenciales ni datos personales incorporados, sin telemetría y con diagnósticos sanitizados. Las pruebas de privacidad verifican que una excepción no copie tokens ni rutas personales a los informes.
+Prueba real con el EXE en una práctica de Tictoco (cola 1220), con TFT ya abierto: un único envío a los 2,4 s del aviso, confirmación del servidor 0,5 s después, pausa al entrar a la partida, reanudación automática al terminar y cierre de sus dos procesos sin cerrar TFT. Las aceptaciones de las pruebas automatizadas son simuladas.
 
 Descarga `TFT-AUTO-ACCEPT.zip` y extrae `TFT AUTO-ACCEPT.exe`. No requiere instalar Python. Se conservan los releases anteriores y se publican sumas SHA256.

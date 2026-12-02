@@ -33,13 +33,17 @@ def _identity(value):
 
 
 class TFTBackendClient:
-    def __init__(self, host, subject, token_provider, *, session_factory=requests.Session):
+    def __init__(self, host, subject, token_provider, *, session_factory=requests.Session,
+                 membership_provider=None):
         # Validar antes de construir una sesión o tocar la red.
         if not isinstance(host, str) or not _HOST.fullmatch(host):
             raise LCUError("data")
         self.subject = _identity(subject)
         self.host = host
         self.token_provider = token_provider
+        # Devuelve (puuid, partyId) de la membresía TFT propia conocida por el
+        # juego, o None. Solo se usa si el GET del jugador no encuentra party.
+        self.membership_provider = membership_provider
         self.session = session_factory()
         self.session.trust_env = False
         self.session.verify = True
@@ -95,6 +99,8 @@ class TFTBackendClient:
                 raise LCUError("auth", status)
             if method == "GET" and status == 404:
                 raise LCUError("data", status)
+            if method == "GET" and status == 400 and self._error_code(response) == "PARTY_NOT_FOUND":
+                raise LCUError("party_missing", status)
             if status not in ((200,) if method == "GET" else (200, 204)):
                 raise LCUError("http", status)
         except LCUError:
@@ -102,8 +108,60 @@ class TFTBackendClient:
             raise
         return response
 
+    @staticmethod
+    def _error_code(response):
+        try:
+            data = response.json()
+        except ValueError:
+            return None
+        code = data.get("errorCode") if isinstance(data, dict) else None
+        return code if isinstance(code, str) else None
+
+    def _verify_membership(self, token, cancelled):
+        """Acredita la party TFT propia cuando el GET del jugador no la resuelve.
+
+        El GET del jugador puede devolver PARTY_NOT_FOUND aunque el juego tenga
+        una party TFT activa (por ejemplo, si su currentParty apunta a una party
+        de LoL ya cerrada). La membresía propia procede de la notificación RMS
+        que recibe el juego; con el mismo token se comprueba que esa party
+        existe y es accesible. Sin membresía conocida, se mantiene el error.
+        """
+        membership = self.membership_provider() if self.membership_provider is not None else None
+        self._check(cancelled)
+        if membership is None:
+            raise LCUError("http", 400)
+        if not isinstance(membership, tuple) or len(membership) != 2:
+            raise LCUError("data")
+        if _identity(membership[0]) != self.subject:
+            raise LCUError("auth")
+        party = _identity(membership[1])
+        try:
+            response = self._request("GET", "/parties-ledge/v1/parties/" + party + "/restrictions",
+                                     token, cancelled)
+        except LCUError as error:
+            if error.kind == "party_missing":
+                raise LCUError("http", 400) from None
+            raise
+        try:
+            data = response.json()
+        except ValueError:
+            raise LCUError("data") from None
+        finally:
+            response.close()
+        self._check(cancelled)
+        if not isinstance(data, dict) or "availableQueueIds" not in data:
+            raise LCUError("data")
+        return {"puuid": self.subject, "parties": [
+            {"puuid": self.subject, "partyId": party, "partyProduct": "tft"},
+        ]}
+
     def _read_player(self, token, cancelled):
-        response = self._request("GET", "/parties-ledge/v1/players/" + self.subject, token, cancelled)
+        try:
+            response = self._request("GET", "/parties-ledge/v1/players/" + self.subject, token, cancelled)
+        except LCUError as error:
+            if error.kind != "party_missing":
+                raise
+            return self._verify_membership(token, cancelled)
         try:
             player = response.json()
         except ValueError:

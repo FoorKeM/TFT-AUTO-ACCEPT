@@ -19,6 +19,8 @@ La aplicación descubre las credenciales locales de Riot Client y consulta la au
 
 Antes de aceptar, consulta el jugador propio y comprueba su membresía TFT. La API puede mostrar una party de LoL en `currentParty` y, al mismo tiempo, la membresía correcta de TFT en `parties[]`; se valida esta última sin confundir ambos productos.
 
+Con el cliente de TFT actualizado en diciembre de 2026 (lanzador `TFTClient.exe`), esa consulta puede responder `PARTY_NOT_FOUND` aunque el juego tenga su party TFT activa. En ese caso se usa la membresía propia que el juego recibe del servicio de parties y anota en su registro (PUUID propio, `partyId` y `partyProduct: tft`). Después se comprueba con el mismo token que esa party existe y es accesible. Si falta o no coincide, no se acepta.
+
 Los tokens permanecen en RAM. Las conexiones remotas verifican TLS y no usan proxies, redirecciones ni reintentos automáticos. La conexión local se limita a 127.0.0.1. El programa final prescinde del proxy SDK del juego, de la preparación YAML, de WAMP y de la cache de funnel.
 
 ## Privacidad
@@ -35,13 +37,15 @@ Descarga el ejecutable de los releases de este repositorio y comprueba las sumas
 
 El estado del lobby se obtiene del registro incremental de TFT. Solo un aviso reciente y pendiente permite actuar. Antes del POST se revalidan activación, fase, identidad de la confirmación y respuestas manuales registradas, también después de consultar la identidad de la cuenta.
 
+Tras aceptar, el servidor envía al juego el nuevo estado del emparejamiento por RMS (`afkReady: true` o `CHAMPION_SELECT` para la misma partida) y TFT lo anota en su registro. La ventana lo muestra como «Aceptada ✓ Confirmada por el servidor». El aviso propio de TFT solo cambia cuando se pulsa dentro del juego, por eso puede seguir mostrando el contador hasta la pantalla de carga aunque la partida ya esté aceptada.
+
 Se permite un solo envío por confirmación del TFT independiente. Si queda incierto por timeout o desconexión, no se repite basándose en un estado anterior. Aparece un aviso para revisar el juego. Desactivar/reactivar no permite duplicar ese intento; una confirmación posterior tiene su propia identidad.
 
 El cliente anterior conserva su API LCU y hasta dos intentos condicionados tras un timeout, porque dispone de una consulta de la respuesta del jugador.
 
 ## Consumo, pausa y cierre
 
-Desactivado no consulta al cliente. Durante la partida cierra sus conexiones y espera cambios del registro o cierre del proceso mediante notificaciones nativas cancelables. Al volver al lobby reanuda solo si sigue vigente la misma activación.
+Desactivado no consulta al cliente. Durante la partida cierra sus conexiones y espera cambios del registro o cierre del proceso mediante notificaciones nativas cancelables. Si no llega ningún aviso en 15 segundos, relee localmente el final del registro, sin consultas de red; si así detecta el fin de la partida, lo anota en su registro. Al volver al lobby reanuda solo si sigue vigente la misma activación.
 
 Cuando falta el cliente, una espera de archivo permite detectar su arranque. Los textos e iconos solo se actualizan al cambiar. No se promete consumo nulo.
 

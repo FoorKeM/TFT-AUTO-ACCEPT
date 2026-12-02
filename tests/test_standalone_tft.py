@@ -1,6 +1,7 @@
 """TFT independiente: conexión tardía, cancelación y esperas nativas simuladas."""
 
 from datetime import datetime, timezone
+import json
 from pathlib import Path
 import tempfile
 import subprocess
@@ -15,7 +16,7 @@ from test_auto_accept import AutoAcceptApp, Clock
 from client_types import LCUError
 from standalone_tft import (AutoAcceptClient, StandaloneTFTClient,
                             parse_connection_info, MAX_CONNECTION_INFO_BYTES)
-from tft_log import TFTLog, TFTGameWait
+from tft_log import TFTLog, TFTGameWait, GAME_RECHECK
 from windows_process import DirectoryChangeWait
 
 
@@ -141,6 +142,138 @@ class LogTests(unittest.TestCase):
         ready(self.reader)
         self.assertEqual(self.reader.phase, "InProgress")
 
+    def write_party(self, payload, *, prefix="[2026.12.02-11.55.40:802][509]RGIOPRms: Received RMS message ID ''",
+                    resource="parties/v1/notifications/tft"):
+        text = json.dumps(payload) if isinstance(payload, dict) else payload
+        with self.path.open("a", encoding="utf-8") as stream:
+            stream.write(f"{prefix} for resource '{resource}' service 'Parties' payload '{text}'\n")
+        self.reader.poll()
+
+    def test_rms_party_notification_sets_own_tft_membership(self):
+        self.write_party(party_payload())
+        self.assertEqual(self.reader.tft_membership, (SUBJECT, PARTY))
+        # Los cambios de estado del lobby no borran la membresía conocida.
+        self.append("Entering LobbyState[ETFTLobbyState::Frontend]", "Matchmaking Update[] for PlayerId[1]")
+        self.assertEqual(self.reader.tft_membership, (SUBJECT, PARTY))
+        # Una notificación posterior sin party TFT la retira.
+        data = party_payload()
+        data["player"]["parties"][0]["partyProduct"] = "lol"
+        data["player"]["currentParty"]["product"] = "lol"
+        self.write_party(data)
+        self.assertIsNone(self.reader.tft_membership)
+
+    def test_rms_party_membership_fails_closed_on_foreign_invalid_or_ambiguous_data(self):
+        cases = []
+        for key, value in (("puuid", OTHER_SUBJECT), ("puuid", "bad"), ("partyId", "bad"), ("partyProduct", None)):
+            data = party_payload()
+            data["player"]["parties"][0][key] = value
+            cases.append(data)
+        data = party_payload()
+        data["player"]["parties"].append(dict(data["player"]["parties"][0]))
+        cases.append(data)
+        data = party_payload()
+        data["player"]["parties"].append(dict(data["player"]["parties"][0], partyId=OTHER_SUBJECT))
+        cases.append(data)
+        data = party_payload()
+        data["player"]["currentParty"]["partyId"] = OTHER_SUBJECT
+        cases.append(data)
+        data = party_payload()
+        data["player"]["parties"] *= 65
+        cases.append(data)
+        cases += [{"player": None}, {}, "{not json}"]
+        for data in cases:
+            with self.subTest(data=str(data)[:80]):
+                self.write_party(party_payload())
+                self.assertIsNotNone(self.reader.tft_membership)
+                self.write_party(data)
+                self.assertIsNone(self.reader.tft_membership)
+
+    def test_rms_party_requires_exact_logger_and_resets_with_new_log(self):
+        self.write_party(party_payload(), prefix="Player chat: RGIOPRms: Received RMS message ID ''")
+        self.write_party(party_payload(), resource="parties/v1/notifications/lol")
+        self.assertIsNone(self.reader.tft_membership)
+        self.write_party(party_payload())
+        self.assertIsNotNone(self.reader.tft_membership)
+        self.path.rename(self.path.with_suffix(".old"))
+        self.path.write_text(line("Entering LobbyState[ETFTLobbyState::SoloMode]"), encoding="utf-8")
+        self.reader.poll()
+        self.assertIsNone(self.reader.tft_membership)
+
+
+class ServerConfirmationTests(unittest.TestCase):
+    CONTEXT = "00000000-0000-4000-8000-0000000000c1"
+    OTHER_CONTEXT = "00000000-0000-4000-8000-0000000000c2"
+
+    def setUp(self):
+        self.reader = TFTLog("unused", clock=lambda: BASE + 1)
+
+    def match(self, phase, context=None, *, ready=False, raw=None):
+        payload = {"counter": 1, "phaseName": phase, "queueId": 1, "contextId": context or self.CONTEXT}
+        if phase == "AFK_CHECK":
+            payload["afkCheckState"] = {"maxAfkMillis": 10000, "afkReady": ready}
+        text = raw if raw is not None else json.dumps(payload)
+        self.reader.consume_match(
+            "[2026.12.02-12.09.50:856][478]RGIOPRms: Received RMS message ID 'abc' for resource "
+            f"'teambuilder/v1/tbdGameDtoV1/tft' service 'teambuilder' payload '{text}'")
+
+    def found(self):
+        self.reader.consume(line("Matchmaking Update[MATCHMAKING] for PlayerId[1]").strip())
+        self.match("AFK_CHECK")
+        ready(self.reader)
+        return self.reader.check_id
+
+    def test_champion_select_for_same_match_confirms_and_survives_game_start(self):
+        check = self.found()
+        self.assertIsNone(self.reader.server_confirmed_id)
+        self.match("CHAMPION_SELECT")
+        self.assertEqual(self.reader.server_confirmed_id, check)
+        self.reader.consume(line("Joining game server at Host[x] Port[1]").strip())
+        self.assertEqual(self.reader.phase, "InProgress")
+        self.assertEqual(self.reader.server_confirmed_id, check)
+
+    def test_afk_ready_confirms_even_if_lobby_line_precedes_rms_check(self):
+        self.reader.consume(line("Matchmaking Update[MATCHMAKING] for PlayerId[1]").strip())
+        ready(self.reader)
+        check = self.reader.check_id
+        self.match("AFK_CHECK")
+        self.match("AFK_CHECK", ready=True)
+        self.assertEqual(self.reader.server_confirmed_id, check)
+
+    def test_other_match_bad_payloads_or_no_pending_check_never_confirm(self):
+        self.found()
+        for phase, context, raw in (("CHAMPION_SELECT", self.OTHER_CONTEXT, None),
+                                    ("MATCHMAKING", None, None), ("CHAMPION_SELECT", "bad", None),
+                                    ("CHAMPION_SELECT", None, "{bad json"),
+                                    ("CHAMPION_SELECT", None, '{"phaseName": 5}')):
+            self.match(phase, context, raw=raw)
+        self.match("AFK_CHECK", self.OTHER_CONTEXT, ready=True)
+        self.assertIsNone(self.reader.server_confirmed_id)
+        self.reader.consume(line("Matchmaking Update[] for PlayerId[1]").strip())
+        self.match("CHAMPION_SELECT")
+        self.assertIsNone(self.reader.server_confirmed_id)
+
+    def test_new_confirmation_uses_its_own_context(self):
+        first = self.found()
+        self.match("CHAMPION_SELECT")
+        self.reader.consume(line("Matchmaking Update[] for PlayerId[1]", 20).strip())
+        self.reader.consume(line("Matchmaking Update[MATCHMAKING] for PlayerId[1]", 30).strip())
+        self.match("AFK_CHECK", self.OTHER_CONTEXT)
+        ready(self.reader, 31)
+        second = self.reader.check_id
+        self.assertNotEqual(first, second)
+        self.match("CHAMPION_SELECT")  # Contexto anterior: no confirma el aviso nuevo.
+        self.assertEqual(self.reader.server_confirmed_id, first)
+        self.match("CHAMPION_SELECT", self.OTHER_CONTEXT)
+        self.assertEqual(self.reader.server_confirmed_id, second)
+
+
+def party_payload():
+    return {"player": {
+        "puuid": SUBJECT, "platformId": "XX1",
+        "parties": [{"puuid": SUBJECT, "partyId": PARTY, "partyProduct": "tft", "role": "LEADER"}],
+        "currentParty": {"partyId": PARTY, "product": "tft", "players": [{"puuid": SUBJECT}]},
+    }}
+
 
 class StandaloneTests(unittest.TestCase):
     def setUp(self):
@@ -219,6 +352,21 @@ class StandaloneTests(unittest.TestCase):
         self.assertTrue(self.client.connect(self.event))
         self.backend_factory.assert_called_once()
         self.info.assert_called_once()
+
+    def test_accept_confirmed_only_for_the_check_the_bot_sent(self):
+        self.assertFalse(self.client.accept_confirmed())
+        self.reader.server_confirmed_id = self.reader.check_id  # Aceptación manual.
+        self.assertFalse(self.client.accept_confirmed())
+        self.client.accept(self.event)
+        self.assertTrue(self.client.accept_confirmed())
+        self.reader.server_confirmed_id = ("other", 1)
+        self.assertFalse(self.client.accept_confirmed())
+
+    def test_backend_receives_live_membership_from_the_log_reader(self):
+        provider = self.backend_factory.call_args.kwargs["membership_provider"]
+        self.assertIsNone(provider())
+        self.reader.tft_membership = (SUBJECT, PARTY)
+        self.assertEqual(provider(), (SUBJECT, PARTY))
 
     def test_in_progress_connection_and_poll_never_open_auth_or_backend(self):
         self.client.close()
@@ -490,6 +638,20 @@ class RoutingTests(unittest.TestCase):
         self.assertIs(client.active, legacy.return_value)
         self.assertEqual(legacy.call_count, 1)
 
+    def test_router_reports_confirmation_only_for_standalone(self):
+        present = [True]
+        legacy, standalone = Mock(), Mock()
+        standalone.return_value.accept_confirmed.return_value = True
+        client = AutoAcceptClient(legacy, standalone_factory=standalone, standalone_present=lambda: present[0],
+                                  log_available=lambda: False)
+        self.assertIsNone(client.accept_confirmed())
+        client.connect(threading.Event())
+        self.assertIs(client.accept_confirmed(), True)
+        present[0] = False
+        client.connect(threading.Event())
+        self.assertIsNone(client.accept_confirmed())
+        legacy.return_value.accept_confirmed.assert_not_called()
+
     def test_cancelled_or_disconnected_router_never_touches_backends(self):
         factory = Mock()
         client = AutoAcceptClient(factory, standalone_present=Mock())
@@ -613,6 +775,37 @@ class NotificationTests(unittest.TestCase):
         self.assertEqual(native.arm.call_count, 3)
         wait.close()
         native.close.assert_called_once()
+
+    def test_missing_native_notice_is_covered_by_local_recheck(self):
+        reader = Mock(phase="InProgress", path=Path("TFT.log"))
+        native = Mock(process_exited=False, timed_out=False)
+        def wait(timeout):
+            self.assertEqual(timeout, GAME_RECHECK)
+            native.timed_out = True
+            if native.wait.call_count == 3:
+                reader.phase = "EndOfGame"  # Cambio escrito sin aviso de Windows.
+            return False
+        native.wait.side_effect = wait
+        game = TFTGameWait(reader, 123, wait_factory=Mock(return_value=native))
+        with self.assertLogs("tft_auto_accept", level="WARNING") as logs:
+            self.assertTrue(game.wait())
+        self.assertEqual(native.wait.call_count, 3)
+        self.assertEqual(reader.poll.call_count, 4)
+        self.assertIn("relectura local", logs.output[0])
+        reader.reset.assert_not_called()
+
+    def test_cancel_still_ends_wait_after_rechecks(self):
+        reader = Mock(phase="InProgress", path=Path("TFT.log"))
+        native = Mock(process_exited=False, timed_out=True)
+        results = iter([True, False])
+        def wait(timeout):
+            if native.wait.call_count == 3:
+                native.timed_out = False  # Cancelación, no plazo vencido.
+            return next(results, False)
+        native.wait.side_effect = wait
+        game = TFTGameWait(reader, 123, wait_factory=Mock(return_value=native))
+        self.assertFalse(game.wait())
+        self.assertEqual(native.wait.call_count, 3)
 
     def test_game_process_exit_clears_state_and_returns_without_network(self):
         reader = Mock(phase="InProgress", path=Path("TFT.log"))
