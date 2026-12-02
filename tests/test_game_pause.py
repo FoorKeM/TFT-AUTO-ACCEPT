@@ -130,6 +130,47 @@ class GamePauseTests(unittest.TestCase):
                 expected = module.ACCEPT_SENT_MESSAGE if name == "pending" else module.ACCEPTED_MESSAGE
                 self.assertIn(expected, texts)
 
+    def requeue_case(self, confirmed=lambda: False, response="None", stop=8):
+        self.client.accept_confirmed = confirmed
+        # Aviso de 10 s en TFT: caduca antes de que el servidor vuelva a la cola.
+        self.client.phase_effect = lambda: "ReadyCheck" if self.clock.now < 4 else "Matchmaking"
+        self.client.ready = lambda: (module.ReadyCheck("InProgress", response, None)
+                                     if self.clock.now < 3 else None)
+        self.activation.cancelled.stop_at = stop
+        self.app._run_activation(self.client, self.activation)
+        return self.texts()
+
+    def test_requeue_after_unconfirmed_bot_acceptance_is_reported(self):
+        with self.assertLogs("tft_auto_accept", level="INFO") as logs:
+            texts = self.requeue_case()
+        self.assertEqual(self.client.accepts, [1])
+        self.assertIn(module.REQUEUED_MESSAGE, texts)
+        self.assertNotIn(module.PHASE_MESSAGES["Matchmaking"][0], texts)
+        self.assertEqual(sum("Vuelta a la cola" in line for line in logs.output), 1)
+
+    def test_requeue_message_ends_with_next_confirmation_or_lobby(self):
+        self.client.accept_confirmed = lambda: False
+        phases = lambda: ("ReadyCheck" if self.clock.now < 4 else "Matchmaking" if self.clock.now < 6
+                          else "Lobby")
+        self.client.phase_effect = phases
+        self.client.ready = lambda: (module.ReadyCheck("InProgress", "None", None)
+                                     if self.clock.now < 3 else None)
+        self.activation.cancelled.stop_at = 9
+        self.app._run_activation(self.client, self.activation)
+        texts = self.texts()
+        self.assertLess(texts.index(module.REQUEUED_MESSAGE), texts.index(module.PHASE_MESSAGES["Lobby"][0]))
+        self.assertFalse(self.app.requeued)
+        self.assertFalse(self.app.unconfirmed_send)
+
+    def test_confirmed_or_manual_acceptance_never_reports_requeue(self):
+        for name, confirmed, response in (("confirmed", lambda: True, "None"),
+                                          ("manual", lambda: False, "Accepted")):
+            with self.subTest(name=name):
+                self.setUp()
+                texts = self.requeue_case(confirmed, response)
+                self.assertNotIn(module.REQUEUED_MESSAGE, texts)
+                self.assertIn(module.PHASE_MESSAGES["Matchmaking"][0], texts)
+
     def test_all_game_phases_wait_until_process_exits(self):
         for phase in module.GAME_PHASES:
             with self.subTest(phase=phase):

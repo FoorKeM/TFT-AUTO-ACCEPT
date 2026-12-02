@@ -33,6 +33,7 @@ GAME_PAUSED_MESSAGE = "En partida. Autoaceptación en pausa."
 GAME_ACCEPTED_PAUSED_MESSAGE = "Partida aceptada. Autoaceptación en pausa."
 ACCEPTED_MESSAGE = "¡Aceptada! Esperando jugadores..."
 ACCEPT_SENT_MESSAGE = "Aceptación enviada. Esperando confirmación..."
+REQUEUED_MESSAGE = "Otro jugador no aceptó. Buscando de nuevo..."
 # El modal de TFT no cambia si se acepta por API.
 SERVER_CONFIRMED_MESSAGE = "Aceptada. Confirmado por el servidor.\nEl contador de TFT puede seguir."
 BACKGROUND = "#212121"
@@ -218,6 +219,8 @@ class AutoAcceptApp:
         self.activation = None
         self.generation = 0
         self.confirmation = Confirmation()
+        # Aceptación enviada sin confirmar y vuelta a la cola después de ella.
+        self.unconfirmed_send = self.requeued = False
         self.last_emitted = self.last_displayed = None
         self.worker = self.ui_after = None
         self.close_deadline = None
@@ -440,6 +443,7 @@ class AutoAcceptApp:
                     client.disconnect()
         else:
             current.accepted = current.sent = True
+            self.unconfirmed_send = True
             LOG.info("Aceptación enviada correctamente")
             self._emit_accepted(client, activation, current)
         return READY_INTERVAL
@@ -455,6 +459,7 @@ class AutoAcceptApp:
     def _emit_accepted(self, client, activation, current):
         confirmed = self._server_confirmed(client) if current.sent else None
         if confirmed is True:
+            self.unconfirmed_send = False
             if not current.server_confirmed:
                 current.server_confirmed = True
                 LOG.info("Aceptación confirmada por el servidor")
@@ -483,6 +488,7 @@ class AutoAcceptApp:
             if accepted and not self.confirmation.server_confirmed:
                 LOG.info("Aceptación confirmada por el servidor")
             self.confirmation = Confirmation()
+            self.unconfirmed_send = self.requeued = False
             client.disconnect()  # Libera conexiones; al volver valida credenciales.
             if accepted:
                 self._emit(activation, GAME_ACCEPTED_PAUSED_MESSAGE, "#00ff00")
@@ -533,6 +539,7 @@ class AutoAcceptApp:
         reconnect_interval = 1.0
         # Una activación inicia su espera; conserva resultados de envíos previos.
         self.confirmation.deadline = None
+        self.unconfirmed_send = self.requeued = False
         check_game = True
         while not activation.cancelled.is_set():
             try:
@@ -567,12 +574,23 @@ class AutoAcceptApp:
                         continue
                     check_game = False
                 if phase == "ReadyCheck":
+                    self.requeued = False
                     interval = self._ready_step(client, activation)
                 else:
                     self.confirmation = Confirmation()
+                    if phase != "Matchmaking":
+                        self.unconfirmed_send = self.requeued = False
+                    elif self.unconfirmed_send:
+                        # Se aceptó y el servidor volvió a la cola: falló otro jugador.
+                        self.unconfirmed_send = False
+                        self.requeued = self._server_confirmed(client) is not True
+                        if self.requeued:
+                            LOG.info("Vuelta a la cola tras aceptar")
                     text, color, interval = PHASE_MESSAGES.get(
                         phase, (f"Estado del cliente: {phase}", "cyan", DEFAULT_INTERVAL),
                     )
+                    if self.requeued:
+                        text, color = REQUEUED_MESSAGE, "orange"
                     if phase in GAME_PHASES and self.game_watch_error:
                         text, color = "En partida. Pausa no disponible; consulta mínima.", "orange"
                     self._emit(activation, text, color)
