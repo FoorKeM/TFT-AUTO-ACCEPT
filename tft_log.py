@@ -26,17 +26,14 @@ EVENT = re.compile(
     r"^\[(?P<time>\d{4}\.\d{2}\.\d{2}-\d{2}\.\d{2}\.\d{2}:\d{3})\]"
     r"\[\s*\d+\]TFT: \[(?:Standalone|Client)\] TFTLobbySubsystem_\d+: (?P<message>.*)$"
 )
-# Notificación del servicio de parties que el propio juego recibe por RMS. Se
-# usa solo para conocer la membresía TFT propia; el payload no se conserva.
+# Mensaje RMS de parties: de aquí sale la party TFT propia.
 PARTY_MARKER = b"resource 'parties/v1/notifications/tft'"
 PARTY_EVENT = re.compile(
     r"^\[[0-9.:-]+\]\[\s*\d+\]RGIOPRms: Received RMS message ID '[^']*' for resource "
     r"'parties/v1/notifications/tft' service 'Parties' payload '(?P<payload>\{.*\})'$"
 )
-# Estado del emparejamiento que el servidor envía al juego por RMS. Tras una
-# aceptación, el servidor marca afkReady o avanza la misma partida (contextId)
-# a CHAMPION_SELECT; eso confirma la aceptación aunque el modal de TFT no
-# cambie. Solo se conservan la fase y el contextId, nunca el payload.
+# Mensaje RMS de matchmaking: afkReady o CHAMPION_SELECT con el mismo
+# contextId indica que el servidor registró la aceptación.
 MATCH_MARKER = b"resource 'teambuilder/v1/tbdGameDtoV1/tft'"
 MATCH_EVENT = re.compile(
     r"^\[[0-9.:-]+\]\[\s*\d+\]RGIOPRms: Received RMS message ID '[^']*' for resource "
@@ -56,11 +53,7 @@ def _uuid(value):
 
 
 def tft_membership(payload):
-    """Devuelve (puuid, partyId) de la única membresía TFT propia, o None.
-
-    Falla cerrado: datos anómalos, miembros ajenos en parties[], duplicados o
-    una currentParty TFT distinta invalidan la membresía.
-    """
+    """Devuelve (puuid, partyId) de la party TFT propia, o None si hay dudas."""
     player = payload.get("player") if isinstance(payload, dict) else None
     if not isinstance(player, dict):
         return None
@@ -100,12 +93,8 @@ class TFTLog:
         self.response = "None"
         self.generation = 0
         self.last_accepted_id = None
-        # Pertenece al archivo del registro, no al estado del lobby: reset()
-        # no la borra. Solo se reinicia con un archivo nuevo.
+        # No se borran en reset(); solo al cambiar de archivo.
         self.tft_membership = None
-        # contextId del último AFK_CHECK del servidor y del aviso actual.
-        # server_confirmed_id sobrevive a reset(): la partida empieza enseguida
-        # y la interfaz debe poder mostrar la confirmación del aviso aceptado.
         self.afk_context = self.check_context = None
         self.server_confirmed_id = None
 
@@ -263,11 +252,9 @@ class TFTGameWait:
             self.reader.poll()
             if self.reader.phase != "InProgress":
                 if rechecked:
-                    # Evidencia para diagnosticar avisos nativos perdidos.
-                    LOG.warning("Pausa: fin de partida detectado por relectura local")
+                    LOG.warning("Fin de partida detectado sin aviso de Windows")
                 return True
-            # Red de seguridad local (sin red): si no llega ningún aviso de
-            # Windows, releer el registro cada GAME_RECHECK segundos.
+            # Si Windows no avisa, releer el registro cada GAME_RECHECK segundos.
             if self.native.wait(timeout=GAME_RECHECK):
                 rechecked = False
                 continue

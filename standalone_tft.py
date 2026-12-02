@@ -264,10 +264,7 @@ class StandaloneTFTClient:
         self._check(cancelled)
 
     def accept_confirmed(self):
-        """True si el servidor confirmó la última aceptación enviada por el bot.
-
-        Usa el estado ya leído del registro: no hace peticiones de red.
-        """
+        """True si el servidor confirmó la última aceptación enviada."""
         return (self.accepted_id is not None
                 and getattr(self.reader, "server_confirmed_id", None) == self.accepted_id)
 
@@ -350,7 +347,7 @@ class AutoAcceptClient:
         return self._client(cancelled).accept(cancelled)
 
     def accept_confirmed(self):
-        """True/False con el TFT independiente; None si el cliente no lo admite."""
+        """None con el cliente LCU."""
         if self.active is self.standalone and self.standalone is not None:
             return self.standalone.accept_confirmed()
         return None

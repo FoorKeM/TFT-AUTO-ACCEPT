@@ -41,8 +41,7 @@ class TFTBackendClient:
         self.subject = _identity(subject)
         self.host = host
         self.token_provider = token_provider
-        # Devuelve (puuid, partyId) de la membresía TFT propia conocida por el
-        # juego, o None. Solo se usa si el GET del jugador no encuentra party.
+        # Devuelve (puuid, partyId) o None. Se usa si falla el GET del jugador.
         self.membership_provider = membership_provider
         self.session = session_factory()
         self.session.trust_env = False
@@ -118,14 +117,9 @@ class TFTBackendClient:
         return code if isinstance(code, str) else None
 
     def _verify_membership(self, token, cancelled):
-        """Acredita la party TFT propia cuando el GET del jugador no la resuelve.
-
-        El GET del jugador puede devolver PARTY_NOT_FOUND aunque el juego tenga
-        una party TFT activa (por ejemplo, si su currentParty apunta a una party
-        de LoL ya cerrada). La membresía propia procede de la notificación RMS
-        que recibe el juego; con el mismo token se comprueba que esa party
-        existe y es accesible. Sin membresía conocida, se mantiene el error.
-        """
+        # Con el cliente nuevo el GET del jugador puede dar PARTY_NOT_FOUND
+        # aunque haya party TFT. Se usa la party del registro y se comprueba
+        # con el mismo token.
         membership = self.membership_provider() if self.membership_provider is not None else None
         self._check(cancelled)
         if membership is None:

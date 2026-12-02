@@ -30,11 +30,11 @@ UI_POLL_INTERVAL_MS = 250
 SHUTDOWN_TIMEOUT = 5.0
 GAME_PHASES = frozenset(("GameStart", "InProgress", "Reconnect"))
 GAME_PAUSED_MESSAGE = "En partida. Autoaceptación en pausa."
-GAME_ACCEPTED_PAUSED_MESSAGE = "Aceptada ✓ por el servidor. En partida: en pausa."
+GAME_ACCEPTED_PAUSED_MESSAGE = "Partida aceptada. Autoaceptación en pausa."
 ACCEPTED_MESSAGE = "¡Aceptada! Esperando jugadores..."
-ACCEPT_SENT_MESSAGE = "Aceptación enviada. Confirmando con el servidor..."
-# TFT no cambia su modal ante una aceptación externa; avisarlo en la ventana.
-SERVER_CONFIRMED_MESSAGE = "Aceptada ✓ Confirmada por el servidor.\nTFT puede seguir mostrando el contador."
+ACCEPT_SENT_MESSAGE = "Aceptación enviada. Esperando confirmación..."
+# El modal de TFT no cambia si se acepta por API.
+SERVER_CONFIRMED_MESSAGE = "Aceptada. Confirmado por el servidor.\nEl contador de TFT puede seguir."
 BACKGROUND = "#212121"
 PHASE_MESSAGES = {
     "Lobby": ("Esperando en la sala...", "white", 1.0),
@@ -74,7 +74,7 @@ class Confirmation:
     last_response: str | None = None
     deadline: float | None = None
     accepted: bool = False
-    sent: bool = False  # La aceptación la envió el bot, no el jugador.
+    sent: bool = False  # Enviada por el bot.
     server_confirmed: bool = False
     attempts: int = 0
     retry_at: float | None = None
@@ -478,8 +478,6 @@ class AutoAcceptApp:
                 if activation.cancelled.is_set():
                     return True
                 activation.game_wait = waiter
-            # La partida suele empezar a los pocos instantes de aceptar, con el
-            # modal de TFT aún visible: conservar el aviso de confirmación.
             accepted = self.confirmation.sent and (
                 self.confirmation.server_confirmed or self._server_confirmed(client) is True)
             if accepted and not self.confirmation.server_confirmed:

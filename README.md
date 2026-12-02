@@ -37,7 +37,7 @@ Descarga el ejecutable de los releases de este repositorio y comprueba las sumas
 
 El estado del lobby se obtiene del registro incremental de TFT. Solo un aviso reciente y pendiente permite actuar. Antes del POST se revalidan activación, fase, identidad de la confirmación y respuestas manuales registradas, también después de consultar la identidad de la cuenta.
 
-Tras aceptar, el servidor envía al juego el nuevo estado del emparejamiento por RMS (`afkReady: true` o `CHAMPION_SELECT` para la misma partida) y TFT lo anota en su registro. La ventana lo muestra como «Aceptada ✓ Confirmada por el servidor». El aviso propio de TFT solo cambia cuando se pulsa dentro del juego, por eso puede seguir mostrando el contador hasta la pantalla de carga aunque la partida ya esté aceptada.
+Tras aceptar, el servidor envía al juego el nuevo estado del emparejamiento por RMS (`afkReady: true` o `CHAMPION_SELECT` para la misma partida) y TFT lo anota en su registro. La ventana lo muestra como «Aceptada. Confirmado por el servidor.». El aviso propio de TFT solo cambia cuando se pulsa dentro del juego, por eso puede seguir mostrando el contador hasta la pantalla de carga aunque la partida ya esté aceptada.
 
 Se permite un solo envío por confirmación del TFT independiente. Si queda incierto por timeout o desconexión, no se repite basándose en un estado anterior. Aparece un aviso para revisar el juego. Desactivar/reactivar no permite duplicar ese intento; una confirmación posterior tiene su propia identidad.
 

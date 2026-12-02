@@ -1,4 +1,4 @@
-# TFT independiente: conexión con el juego ya abierto — 14 de noviembre de 2026
+# TFT independiente: conexión con el juego ya abierto, 14 de noviembre de 2026
 
 ## Arquitectura final
 
@@ -24,7 +24,7 @@ La nueva validación comprueba el PUUID propio, los UUID de las membresías y su
 
 El token predeterminado del Riot Client y su autorización específica de TFT tampoco deben confundirse: en la prueba actual, el primero devolvió 403 y la autorización específica permitió leer la membresía TFT y aceptar una práctica.
 
-## Cliente actualizado — 2 de diciembre de 2026
+## Cliente actualizado (2 de diciembre de 2026)
 
 TFT se inicia ahora mediante `TFTClient.exe`, que lanza `TFTClient-Win64-Shipping.exe`. El juego gestiona internamente su autorización RSO; en Riot Client la autorización `teamfighttactics-client` aparece después de solicitarla con `keepAlive: false`, como ya hacía la aplicación. El formato de los eventos del lobby no cambió.
 

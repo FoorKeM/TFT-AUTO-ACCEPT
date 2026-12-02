@@ -791,7 +791,7 @@ class NotificationTests(unittest.TestCase):
             self.assertTrue(game.wait())
         self.assertEqual(native.wait.call_count, 3)
         self.assertEqual(reader.poll.call_count, 4)
-        self.assertIn("relectura local", logs.output[0])
+        self.assertIn("sin aviso de Windows", logs.output[0])
         reader.reset.assert_not_called()
 
     def test_cancel_still_ends_wait_after_rechecks(self):
