@@ -7,10 +7,8 @@ responsabilidades del adaptador; este módulo no obtiene ni crea autorizaciones.
 
 import re
 
-import requests
-from requests.adapters import HTTPAdapter
-
-from client_types import HTTP_TIMEOUT, RIOT_HOST, ClientError, canonical_uuid, tft_parties
+from client_types import RIOT_HOST, ClientError, canonical_uuid, tft_parties
+from http_client import HttpConnectionError, HttpError, HttpsSession, HttpTimeout
 
 
 _HOST = re.compile(RIOT_HOST)
@@ -24,7 +22,7 @@ def _identity(value):
 
 
 class TFTBackendClient:
-    def __init__(self, host, subject, token_provider, *, session_factory=requests.Session,
+    def __init__(self, host, subject, token_provider, *, session_factory=HttpsSession,
                  membership_provider=None):
         # Validar antes de construir una sesión o tocar la red.
         if not isinstance(host, str) or not _HOST.fullmatch(host):
@@ -34,13 +32,8 @@ class TFTBackendClient:
         self.token_provider = token_provider
         # Devuelve (puuid, partyId) o None. Se usa si falla el GET del jugador.
         self.membership_provider = membership_provider
-        self.session = session_factory()
-        self.session.trust_env = False
-        self.session.verify = True
-        self.session.auth = None
-        self.session.proxies = {}
-        self.session.headers = {"Accept": "application/json"}
-        self.session.mount("https://", HTTPAdapter(max_retries=0))
+        # TLS verificado con los certificados de Windows; sin proxies ni reintentos.
+        self.session = session_factory(verify=True)
         self.closed = False
         # El GET del jugador ya respondió PARTY_NOT_FOUND con esta conexión.
         self.party_missing = False
@@ -65,23 +58,18 @@ class TFTBackendClient:
         self._check(cancelled)
         if self.closed:
             raise ClientError("connection")
-        arguments = {
-            "headers": {"Authorization": "Bearer " + token},
-            "timeout": HTTP_TIMEOUT,
-            "allow_redirects": False,
-            "verify": True,
-        }
+        arguments = {"headers": {"Authorization": "Bearer " + token}}
         if body is not None:
             arguments["json"] = body
         try:
             response = self.session.request(method, "https://" + self.host + path, **arguments)
-        except requests.Timeout:
+        except HttpTimeout:
             self._check(cancelled)
             raise ClientError("timeout") from None
-        except requests.ConnectionError:
+        except HttpConnectionError:
             self._check(cancelled)
             raise ClientError("connection") from None
-        except requests.RequestException:
+        except HttpError:
             self._check(cancelled)
             raise ClientError("http") from None
         try:

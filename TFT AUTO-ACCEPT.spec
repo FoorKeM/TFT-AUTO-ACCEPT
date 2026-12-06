@@ -51,6 +51,16 @@ drawing.rounded_rectangle((12, 12, 244, 244), radius=48, fill='#212121')
 drawing.line((64, 132, 108, 176, 196, 80), fill='#4caf50', width=28, joint='curve')
 image.save(icon_path, sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
 
+# Módulos que el programa no usa. Pillow solo dibuja los iconos de la bandeja,
+# así que sobran sus formatos de imagen y fuentes. Menos archivos que extraer
+# en cada arranque y un EXE más pequeño.
+EXCLUDES = [
+    'PIL._avif', 'PIL._webp', 'PIL._imagingft', 'PIL._imagingcms', 'PIL._imagingmath',
+    'PIL._imagingmorph', 'PIL._imagingtk', 'PIL.ImageTk', 'PIL.ImageQt', 'PIL.ImageShow',
+    'asyncio', 'multiprocessing', 'concurrent', 'unittest', 'pydoc', 'pydoc_data', 'xml',
+    'tarfile', 'argparse', 'setuptools', 'pkg_resources', 'packaging', '_distutils_hack',
+]
+
 a = Analysis(
     [f'{NAME}.py'],
     pathex=[],
@@ -60,10 +70,14 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[],
+    excludes=EXCLUDES,
     noarchive=False,
     optimize=0,
 )
+# Tcl solo usa sus zonas horarias en el comando clock, que Tk no necesita.
+# Son más de 600 archivos pequeños.
+a.datas = [entry for entry in a.datas
+           if Path(entry[0]).parts[:2] != ('_tcl_data', 'tzdata')]
 pyz = PYZ(a.pure)
 
 exe = EXE(

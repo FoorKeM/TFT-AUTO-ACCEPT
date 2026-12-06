@@ -4,6 +4,8 @@ El trabajador permanece en espera cuando está desactivado. Con TFT abierto lee 
 
 Durante la partida cierra HTTP y espera notificaciones nativas de archivos o cierre del proceso. No consulta la API mientras esa pausa está activa. La interfaz y la bandeja conservan su revisión de mensajes para responder a las acciones del usuario.
 
+Medición en diciembre de 2026, en un equipo con TFT abierto: la ventana aparece en 1,1 s (antes, unos 3 s) y los dos procesos ocupan 59 MB de memoria, 24,5 MB privados (antes, 73 MB y 37 MB). El EXE pesa 12,6 MB (antes, 22,1 MB) y extrae 347 archivos al abrirse (antes, 975). En uso, la CPU queda por debajo del 1 % de un núcleo.
+
 La CPU y la RAM dependen del equipo, del empaquetado y del estado de Windows. No se promete consumo nulo ni compatibilidad con cualquier configuración de hardware.
 
 ## Validación
