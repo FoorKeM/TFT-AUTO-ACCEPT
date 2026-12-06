@@ -13,11 +13,8 @@ import warnings
 import requests
 from urllib3.exceptions import InsecureRequestWarning
 
-from client_types import Credentials, LCUError, ReadyCheck
+from client_types import HTTP_TIMEOUT, Credentials, LCUError, ReadyCheck
 from windows_process import process_running
-
-
-HTTP_TIMEOUT = (1.0, 2.0)
 
 
 class LCUClient:

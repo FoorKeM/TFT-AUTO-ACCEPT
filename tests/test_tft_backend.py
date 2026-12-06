@@ -7,7 +7,8 @@ from unittest.mock import Mock
 import requests
 
 from client_types import LCUError
-from tft_backend import TFTBackendClient, HTTP_TIMEOUT, MAX_MEMBERSHIPS
+from client_types import MAX_MEMBERSHIPS
+from tft_backend import TFTBackendClient, HTTP_TIMEOUT
 
 
 SUBJECT = "00000000-0000-4000-8000-000000000001"
@@ -288,6 +289,25 @@ class TFTBackendTests(unittest.TestCase):
         self.assertTrue(all(call.kwargs["headers"]["Authorization"] == "Bearer opaque-own-gaps-token"
                             for call in calls))
         missing.close.assert_called()
+
+    def test_after_party_not_found_the_next_accept_skips_the_player_get(self):
+        restrictions = {"availableQueueIds": [], "partyRestrictions": []}
+        self.session.request.side_effect = [self.party_missing(), response(data=restrictions),
+                                            response(data=restrictions), response(204)]
+        self.client.read_player(self.cancelled)
+        self.client.accept(self.cancelled)
+        self.assertEqual([call.args[1].rsplit("/", 1)[-1] for call in self.session.request.call_args_list],
+                         [SUBJECT, "restrictions", "restrictions", "indicateAfkReadiness"])
+
+    def test_failed_shortcut_goes_back_to_the_player_get(self):
+        self.session.request.side_effect = [self.party_missing(), response(data={"availableQueueIds": []}),
+                                            response(403), response(data=rso_player())]
+        self.client.read_player(self.cancelled)
+        self.assert_error("auth", lambda: self.client.read_player(self.cancelled))
+        self.assertFalse(self.client.party_missing)
+        self.client.read_player(self.cancelled)
+        self.assertEqual(self.session.request.call_args_list[-1].args[1],
+                         f"https://{HOST}/parties-ledge/v1/players/{SUBJECT}")
 
     def test_party_not_found_without_valid_membership_never_posts(self):
         restrictions = {"availableQueueIds": [], "partyRestrictions": []}

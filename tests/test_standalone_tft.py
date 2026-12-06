@@ -15,7 +15,7 @@ from unittest.mock import Mock
 from test_auto_accept import AutoAcceptApp, Clock
 from client_types import LCUError
 from standalone_tft import (AutoAcceptClient, StandaloneTFTClient,
-                            parse_connection_info, MAX_CONNECTION_INFO_BYTES)
+                            MAX_CONNECTION_INFO_BYTES)
 from tft_log import TFTLog, TFTGameWait, GAME_RECHECK
 from windows_process import DirectoryChangeWait
 
@@ -580,17 +580,18 @@ class ConnectionInfoTests(unittest.TestCase):
         backend.accept.assert_called_once()
         self.assertEqual([path.name for path in self.path.parent.iterdir()], ["TFT.log"])
 
+    def connection_info(self, content):
+        self.path.write_text(content, encoding="utf-8")
+        return StandaloneTFTClient(reader=TFTLog(self.path))._connection_info()
+
     def test_only_own_put_and_matching_riot_party_host_are_accepted(self):
-        self.path.write_text(self.content(), encoding="utf-8")
-        self.assertEqual(parse_connection_info(self.path), (HOST, SUBJECT))
-        self.path.write_text(self.content().replace("RGIOPHttp:", "PlayerChat:"), encoding="utf-8")
-        self.assertIsNone(parse_connection_info(self.path))
-        self.path.write_text(self.content().replace(HOST, HOST + ".evil"), encoding="utf-8")
-        self.assertIsNone(parse_connection_info(self.path))
+        self.assertEqual(self.connection_info(self.content()), (HOST, SUBJECT))
+        self.assertIsNone(self.connection_info(self.content().replace("RGIOPHttp:", "PlayerChat:")))
+        self.assertIsNone(self.connection_info(self.content().replace(HOST, HOST + ".evil")))
 
     def test_metadata_at_start_still_works_after_a_long_game_log(self):
-        self.path.write_text(self.content() + "x" * (MAX_CONNECTION_INFO_BYTES + 10), encoding="utf-8")
-        self.assertEqual(parse_connection_info(self.path), (HOST, SUBJECT))
+        content = self.content() + "x" * (MAX_CONNECTION_INFO_BYTES + 10)
+        self.assertEqual(self.connection_info(content), (HOST, SUBJECT))
 
     def test_incomplete_startup_is_read_incrementally_then_cached(self):
         self.path.write_text("", encoding="utf-8")

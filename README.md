@@ -15,11 +15,11 @@ La ventana mide 260 × 160 y comienza desactivada. La aplicación no inicia bús
 
 ## Conexión interna
 
-La aplicación descubre las credenciales locales de Riot Client y consulta la autorización específica de `teamfighttactics-client`. Si falta, solicita una autorización OAuth independiente para la sesión ya iniciada, con `keepAlive: false`. No pide tu contraseña ni crea otra sesión de juego; conserva la autenticación global de Riot Client.
+La aplicación lee el puerto y la clave de la API local de Riot Client en su archivo `lockfile` (`%LOCALAPPDATA%\Riot Games\Riot Client\Config`), sin abrir PowerShell ni leer otros procesos, y consulta la autorización específica de `teamfighttactics-client`. Si falta, solicita una autorización OAuth independiente para la sesión ya iniciada, con `keepAlive: false`. No pide tu contraseña ni crea otra sesión de juego; conserva la autenticación global de Riot Client.
 
 Antes de aceptar, consulta el jugador propio y comprueba su membresía TFT. La API puede mostrar una party de LoL en `currentParty` y, al mismo tiempo, la membresía correcta de TFT en `parties[]`; se valida esta última sin confundir ambos productos.
 
-Con el cliente de TFT actualizado en diciembre de 2026 (lanzador `TFTClient.exe`), esa consulta puede responder `PARTY_NOT_FOUND` aunque el juego tenga su party TFT activa. En ese caso se usa la membresía propia que el juego recibe del servicio de parties y anota en su registro (PUUID propio, `partyId` y `partyProduct: tft`). Después se comprueba con el mismo token que esa party existe y es accesible. Si falta o no coincide, no se acepta.
+Con el cliente de TFT actualizado en diciembre de 2026 (lanzador `TFTClient.exe`), esa consulta puede responder `PARTY_NOT_FOUND` aunque el juego tenga su party TFT activa. En ese caso se usa la membresía propia que el juego recibe del servicio de parties y anota en su registro (PUUID propio, `partyId` y `partyProduct: tft`). Después se comprueba con el mismo token que esa party existe y es accesible. Si falta o no coincide, no se acepta. Mientras la conexión siga abierta, las siguientes aceptaciones van directamente a esa comprobación y se ahorran la consulta que ya se sabe que falla.
 
 Los tokens permanecen en RAM. Las conexiones remotas verifican TLS y no usan proxies, redirecciones ni reintentos automáticos. La conexión local se limita a 127.0.0.1. El programa final prescinde del proxy SDK del juego, de la preparación YAML, de WAMP y de la cache de funnel.
 
@@ -47,7 +47,7 @@ El cliente anterior conserva su API LCU y hasta dos intentos condicionados tras 
 
 ## Consumo, pausa y cierre
 
-Desactivado no consulta al cliente. Durante la partida cierra sus conexiones y espera cambios del registro o cierre del proceso mediante notificaciones nativas cancelables. Si no llega ningún aviso en 15 segundos, relee localmente el final del registro, sin consultas de red; si así detecta el fin de la partida, lo anota en su registro. Al volver al lobby reanuda solo si sigue vigente la misma activación.
+Desactivado no consulta al cliente. En cola revisa el registro local cada medio segundo; en la sala, cada segundo. Durante la partida cierra sus conexiones y espera cambios del registro o cierre del proceso mediante notificaciones nativas cancelables. Si no llega ningún aviso en 15 segundos, relee localmente el final del registro, sin consultas de red; si así detecta el fin de la partida, lo anota en su registro. Al volver al lobby reanuda solo si sigue vigente la misma activación.
 
 Cuando falta el cliente, una espera de archivo permite detectar su arranque. Los textos e iconos solo se actualizan al cambiar. No se promete consumo nulo.
 

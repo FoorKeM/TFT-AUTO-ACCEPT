@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 
 from test_auto_accept import AutoAcceptApp, Clock, FakeClient, SimulatedEvent, module
 import windows_process as native
+from client_types import ReadyCheck
 
 
 class FakeWait:
@@ -63,7 +64,7 @@ class GamePauseTests(unittest.TestCase):
 
     def test_game_launch_after_acceptance_pauses_then_accepts_new_confirmation(self):
         self.client.phase_effect = lambda: "InProgress" if 2 <= self.clock.now < 600 else "ReadyCheck"
-        self.client.ready = lambda: module.ReadyCheck("InProgress", "None", None)
+        self.client.ready = lambda: ReadyCheck("InProgress", "None", None)
         def playing():
             self.assertEqual(self.client.accepts, [1])
             self.clock.now = 600
@@ -80,7 +81,7 @@ class GamePauseTests(unittest.TestCase):
     def test_bot_acceptance_reports_server_confirmation_then_keeps_it_while_paused(self):
         self.client.accept_confirmed = lambda: self.clock.now >= 1.5
         self.client.phase_effect = lambda: "InProgress" if 2.5 <= self.clock.now < 600 else "ReadyCheck"
-        self.client.ready = lambda: module.ReadyCheck("InProgress", "None", None)
+        self.client.ready = lambda: ReadyCheck("InProgress", "None", None)
         waiter = FakeWait(self.app.deactivate)
         self.find.side_effect = [None, waiter]
         with self.assertLogs("tft_auto_accept", level="INFO") as logs:
@@ -98,7 +99,7 @@ class GamePauseTests(unittest.TestCase):
     def test_confirmation_seen_only_at_game_start_still_marks_pause(self):
         self.client.accept_confirmed = lambda: self.clock.now >= 2
         self.client.phase_effect = lambda: "InProgress" if 1.4 <= self.clock.now < 600 else "ReadyCheck"
-        self.client.ready = lambda: module.ReadyCheck("InProgress", "None", None)
+        self.client.ready = lambda: ReadyCheck("InProgress", "None", None)
         waiter = FakeWait(self.app.deactivate)
         calls = [None, waiter]
         def find():
@@ -119,7 +120,7 @@ class GamePauseTests(unittest.TestCase):
                 if confirmed is not None:
                     self.client.accept_confirmed = confirmed
                 self.client.phase_effect = lambda: "InProgress" if 2.5 <= self.clock.now < 600 else "ReadyCheck"
-                self.client.ready = lambda: module.ReadyCheck("InProgress", response, None)
+                self.client.ready = lambda: ReadyCheck("InProgress", response, None)
                 waiter = FakeWait(self.app.deactivate)
                 self.find.side_effect = [None, waiter]
                 self.app._run_activation(self.client, self.activation)
@@ -134,7 +135,7 @@ class GamePauseTests(unittest.TestCase):
         self.client.accept_confirmed = confirmed
         # Aviso de 10 s en TFT: caduca antes de que el servidor vuelva a la cola.
         self.client.phase_effect = lambda: "ReadyCheck" if self.clock.now < 4 else "Matchmaking"
-        self.client.ready = lambda: (module.ReadyCheck("InProgress", response, None)
+        self.client.ready = lambda: (ReadyCheck("InProgress", response, None)
                                      if self.clock.now < 3 else None)
         self.activation.cancelled.stop_at = stop
         self.app._run_activation(self.client, self.activation)
@@ -153,7 +154,7 @@ class GamePauseTests(unittest.TestCase):
         phases = lambda: ("ReadyCheck" if self.clock.now < 4 else "Matchmaking" if self.clock.now < 6
                           else "Lobby")
         self.client.phase_effect = phases
-        self.client.ready = lambda: (module.ReadyCheck("InProgress", "None", None)
+        self.client.ready = lambda: (ReadyCheck("InProgress", "None", None)
                                      if self.clock.now < 3 else None)
         self.activation.cancelled.stop_at = 9
         self.app._run_activation(self.client, self.activation)
