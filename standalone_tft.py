@@ -1,15 +1,15 @@
-"""TFT independiente: registro incremental y autorización del Riot Client."""
+"""Cliente de TFT: registro incremental y autorización del Riot Client."""
 
 import logging
 import os
 from pathlib import Path
 import re
 
-from client_types import RIOT_HOST, UUID_PATTERN, LCUError
+from client_types import RIOT_HOST, UUID_PATTERN, ClientError
 from riot_auth import RiotClientAuth
 from tft_backend import TFTBackendClient
 from tft_log import TFTLog, TFTGameWait
-from windows_process import DirectoryChangeWait, process_running, process_snapshot
+from windows_process import DirectoryChangeWait, process_snapshot
 
 
 TFT_EXECUTABLE = "TFTClient-Win64-Shipping.exe"
@@ -54,11 +54,13 @@ def _connection_lines(lines, player=None, hosts=None):
 class StandaloneTFTClient:
     def __init__(self, *, reader=None, process_finder=find_process,
                  game_wait_factory=TFTGameWait, auth_factory=RiotClientAuth,
-                 backend_factory=TFTBackendClient, info_provider=None):
+                 backend_factory=TFTBackendClient, info_provider=None,
+                 client_wait_factory=DirectoryChangeWait):
         self.reader = reader if reader is not None else TFTLog(_log_path())
         self.process_finder, self.game_wait_factory = process_finder, game_wait_factory
         self.auth_factory, self.backend_factory = auth_factory, backend_factory
         self.info_provider = info_provider
+        self.client_wait_factory = client_wait_factory
         self.connected = False
         self.process_id = None
         self.auth = self.backend = None
@@ -73,13 +75,13 @@ class StandaloneTFTClient:
     @staticmethod
     def _check(cancelled):
         if cancelled.is_set():
-            raise LCUError("cancelled")
+            raise ClientError("cancelled")
 
     def _process(self):
         try:
             return self.process_finder()
         except OSError:
-            raise LCUError("discovery") from None
+            raise ClientError("discovery") from None
 
     def _new_process(self, process_id):
         self.disconnect()
@@ -98,7 +100,7 @@ class StandaloneTFTClient:
         try:
             self.reader.poll(cancelled)
         except OSError:
-            raise LCUError("log") from None
+            raise ClientError("log") from None
         self._check(cancelled)
 
     def _connection_info(self):
@@ -123,7 +125,7 @@ class StandaloneTFTClient:
                 block = stream.read(MAX_CONNECTION_INFO_BYTES)
                 self._info_offset += len(block)
         except OSError:
-            raise LCUError("log") from None
+            raise ClientError("log") from None
         lines = (self._info_partial + block).split(b"\n")
         self._info_partial = lines.pop()
         if len(self._info_partial) > 65536:
@@ -165,13 +167,13 @@ class StandaloneTFTClient:
             return self._waiting("metadata")
         self._check(cancelled)
         if self.auth.subject != info[1]:
-            raise LCUError("auth")
+            raise ClientError("auth")
         if self.backend is None:
             self.backend = self.backend_factory(info[0], info[1], self._backend_token,
                                                 membership_provider=self._tft_membership)
         try:
             self.backend.read_player(cancelled)
-        except LCUError:
+        except ClientError:
             self.backend.close()
             self.backend = None
             raise
@@ -188,7 +190,7 @@ class StandaloneTFTClient:
     def _backend_token(self, cancelled):
         self._check(cancelled)
         if self.auth is None:
-            raise LCUError("connection")
+            raise ClientError("connection")
         token = self.auth.get_token(cancelled)
         self._check(cancelled)
         return token
@@ -197,13 +199,13 @@ class StandaloneTFTClient:
         self._check(cancelled)
         if self._process() != self.process_id or self.process_id is None:
             self.disconnect()
-            raise LCUError("connection")
+            raise ClientError("connection")
         self._poll(cancelled)
         if self.reader.phase == "InProgress":
             return
         if self.backend is None or not self.connected:
             self.connected = False
-            raise LCUError("connection")
+            raise ClientError("connection")
         self._check(cancelled)
 
     def get_phase(self, cancelled):
@@ -217,7 +219,7 @@ class StandaloneTFTClient:
     def _pending_same(self, expected, cancelled):
         self._check(cancelled)
         if self._process() != self.process_id:
-            raise LCUError("cancelled")
+            raise ClientError("cancelled")
         self._poll(cancelled)
         ready = self.reader.ready()
         return (expected is not None and self.reader.phase == "ReadyCheck" and self.reader.check_id == expected
@@ -227,13 +229,13 @@ class StandaloneTFTClient:
         self._refresh(cancelled)
         expected = self.reader.check_id
         if not self._pending_same(expected, cancelled):
-            raise LCUError("cancelled")
+            raise ClientError("cancelled")
         if expected == self.accepted_id:
             return
         if expected == self.attempted_id:
-            raise LCUError("unconfirmed")
+            raise ClientError("unconfirmed")
         if self.backend is None:
-            raise LCUError("connection")
+            raise ClientError("connection")
         def before_post():
             if not self._pending_same(expected, cancelled):
                 return False
@@ -243,9 +245,9 @@ class StandaloneTFTClient:
             return True
         try:
             self.backend.accept(cancelled, before_post=before_post)
-        except LCUError as error:
+        except ClientError as error:
             if error.kind == "timeout" and self.attempted_id == expected:
-                raise LCUError("unconfirmed") from None
+                raise ClientError("unconfirmed") from None
             raise
         self.accepted_id = expected
         self._check(cancelled)
@@ -254,6 +256,18 @@ class StandaloneTFTClient:
         """True si el servidor confirmó la última aceptación enviada."""
         return (self.accepted_id is not None
                 and getattr(self.reader, "server_confirmed_id", None) == self.accepted_id)
+
+    @property
+    def fast_reconnect(self):
+        """Con TFT abierto se reintenta cada segundo; si no, se espera su registro."""
+        try:
+            return self.process_finder() is not None
+        except OSError:
+            return False
+
+    def create_client_wait(self):
+        folder = self.reader.path.parent
+        return self.client_wait_factory(folder) if folder.is_dir() else None
 
     def pause_wait(self):
         if self.reader.phase == "InProgress" and self.process_id is not None:
@@ -276,99 +290,3 @@ class StandaloneTFTClient:
         auth, self.auth = self.auth, None
         if auth is not None:
             auth.close()
-
-
-class AutoAcceptClient:
-    """Selecciona TFT independiente o LCU conservando un único trabajador."""
-
-    def __init__(self, legacy_factory, *, standalone_factory=StandaloneTFTClient,
-                 standalone_present=None, log_available=None,
-                 client_wait_factory=DirectoryChangeWait):
-        self.legacy_factory, self.standalone_factory = legacy_factory, standalone_factory
-        self.standalone_present = standalone_present or (lambda: process_running(TFT_EXECUTABLE))
-        self.log_available = log_available or (lambda: _log_path().parent.is_dir())
-        self.client_wait_factory = client_wait_factory
-        self.legacy = self.standalone = self.active = None
-
-    @property
-    def connected(self):
-        return self.active is not None and self.active.connected
-
-    @property
-    def pending_message(self):
-        if self.active is self.standalone and self.standalone is not None:
-            return self.standalone.pending_message
-        return "Buscando el cliente..."
-
-    @property
-    def fast_reconnect(self):
-        return self._present()
-
-    def connect(self, cancelled):
-        if cancelled.is_set():
-            raise LCUError("cancelled")
-        if self._present():
-            if self.standalone is None:
-                self.standalone = self.standalone_factory()
-            selected = self.standalone
-        else:
-            if self.legacy is None:
-                self.legacy = self.legacy_factory()
-            selected = self.legacy
-        if self.active is not None and self.active is not selected:
-            self.active.disconnect()
-        self.active = selected
-        return selected.connect(cancelled)
-
-    def get_phase(self, cancelled):
-        self._client(cancelled)
-        if self.active is self.legacy and self._present():
-            self.disconnect()
-            raise LCUError("connection")
-        return self.active.get_phase(cancelled)
-
-    def get_ready_check(self, cancelled):
-        return self._client(cancelled).get_ready_check(cancelled)
-
-    def accept(self, cancelled):
-        return self._client(cancelled).accept(cancelled)
-
-    def accept_confirmed(self):
-        """None con el cliente LCU."""
-        if self.active is self.standalone and self.standalone is not None:
-            return self.standalone.accept_confirmed()
-        return None
-
-    def _client(self, cancelled):
-        if cancelled.is_set():
-            raise LCUError("cancelled")
-        if not self.connected:
-            raise LCUError("connection")
-        return self.active
-
-    def _present(self):
-        try:
-            return self.standalone_present()
-        except OSError:
-            raise LCUError("discovery") from None
-
-    def create_client_wait(self):
-        if self.log_available():
-            return self.client_wait_factory(_log_path().parent)
-        return None
-
-    def create_game_wait(self, legacy_wait_factory):
-        if self.active is self.standalone and self.standalone is not None:
-            return self.standalone.pause_wait()
-        if self._present():
-            return None
-        return legacy_wait_factory()
-
-    def disconnect(self):
-        if self.active is not None:
-            self.active.disconnect()
-
-    def close(self):
-        for client in (self.legacy, self.standalone):
-            if client is not None:
-                client.close()

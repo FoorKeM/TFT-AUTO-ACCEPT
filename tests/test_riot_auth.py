@@ -4,6 +4,7 @@ import base64
 import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -11,11 +12,10 @@ from unittest.mock import Mock, patch
 
 import requests
 
-from client_types import Credentials, LCUError
-import lcu_client
-from lcu_client import HTTP_TIMEOUT, LCUClient
+from client_types import Credentials, ClientError
+from client_types import HTTP_TIMEOUT
 from riot_auth import (AUTHORIZATION_PATH, AUTHORIZATIONS_PATH, CLIENT_ID,
-                       TFT_AUTHORIZATION_PATH, RiotClientAuth, riot_client_lockfile)
+                       TFT_AUTHORIZATION_PATH, RiotClientAuth, read_lockfile, riot_client_lockfile)
 
 
 SUBJECT = "11111111-1111-4111-8111-111111111111"
@@ -47,7 +47,7 @@ class RiotAuthTests(unittest.TestCase):
         self.event = threading.Event()
         self.credentials = Credentials(12345, "UNIT_LOCAL_SECRET")
         self.auth = RiotClientAuth(session=self.session, clock=lambda: 1000)
-        self.auth._candidates = lambda cancelled: iter([self.credentials])
+        self.auth._read_credentials = lambda: self.credentials
 
     def replies(self, *items):
         self.session.request.side_effect = [response({"subject": SUBJECT}), *items]
@@ -56,7 +56,7 @@ class RiotAuthTests(unittest.TestCase):
         return [call.args[0] for call in self.session.request.call_args_list]
 
     def assert_error(self, kind, callable_):
-        with self.assertRaises(LCUError) as caught:
+        with self.assertRaises(ClientError) as caught:
             callable_()
         self.assertEqual(caught.exception.kind, kind)
         return caught.exception
@@ -102,7 +102,7 @@ class RiotAuthTests(unittest.TestCase):
                 self.setUp()
                 self.auth = RiotClientAuth(session=self.session, clock=lambda: 1000,
                                            allow_authorization=False)
-                self.auth._candidates = lambda cancelled: iter([self.credentials])
+                self.auth._read_credentials = lambda: self.credentials
                 self.replies(absent)
                 self.assert_error("auth", lambda: self.auth.get_token(self.event))
                 self.assertNotIn("POST", self.methods())
@@ -191,8 +191,8 @@ class RiotAuthTests(unittest.TestCase):
             path = Path(folder) / "lockfile"
             path.write_text("Riot Client:1:12345:UNIT_LOCAL_SECRET:https", encoding="utf-8")
             auth = RiotClientAuth(session=Mock(), lockfile=path)
-            with patch.object(lcu_client.subprocess, "Popen") as spawn:
-                self.assertEqual(list(auth._candidates(self.event)), [self.credentials])
+            with patch.object(subprocess, "Popen") as spawn:
+                self.assertEqual(auth._read_credentials(), self.credentials)
             spawn.assert_not_called()
 
     def test_default_lockfile_is_resolved_from_local_app_data(self):
@@ -203,17 +203,26 @@ class RiotAuthTests(unittest.TestCase):
     def test_missing_lockfile_has_no_network_or_powershell_work(self):
         with tempfile.TemporaryDirectory() as folder:
             auth = RiotClientAuth(session=self.session, lockfile=Path(folder) / "lockfile")
-            with patch.object(lcu_client.subprocess, "Popen") as spawn:
+            with patch.object(subprocess, "Popen") as spawn:
                 self.assert_error("connection", lambda: auth.get_token(self.event))
             spawn.assert_not_called()
         self.session.request.assert_not_called()
 
-    def test_legacy_request_does_not_add_json_body(self):
-        client = LCUClient(session=self.session, lockfiles=[])
-        client.credentials = self.credentials
-        self.session.request.return_value = response("Lobby")
-        self.assertEqual(client.get_phase(self.event), "Lobby")
-        self.assertNotIn("json", self.session.request.call_args.kwargs)
+    def test_lockfile_validation(self):
+        for contents, expected in (
+            ("Riot Client:1:123:AAA:https", Credentials(123, "AAA")),
+            ("Riot Client:1:70000:AAA:https", None),
+            ("Riot Client:1:123:AAA:http", None),
+            ("Riot Client:1:123::https", None),
+            ("incomplete", None),
+        ):
+            with self.subTest(contents=contents), patch.object(Path, "read_text", return_value=contents):
+                self.assertEqual(read_lockfile("unused"), expected)
+        with patch.object(Path, "read_text", side_effect=PermissionError):
+            self.assertIsNone(read_lockfile("unused"))
+
+    def test_credential_repr_hides_token(self):
+        self.assertNotIn("UNIT_LOCAL_SECRET", repr(self.credentials))
 
 
 if __name__ == "__main__":

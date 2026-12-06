@@ -2,7 +2,6 @@
 
 import ctypes
 from ctypes import wintypes
-import ntpath
 import math
 
 
@@ -47,20 +46,10 @@ def process_snapshot():
         kernel32.CloseHandle(snapshot)
 
 
-def process_running(name):
-    return any(executable.casefold() == name.casefold()
-               for _, executable in process_snapshot().values())
-
-
-GAME_EXECUTABLE = "League of Legends.exe"
 INFINITE = 0xFFFFFFFF
 WAIT_TIMEOUT = 0x102
 kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
 kernel32.OpenProcess.restype = wintypes.HANDLE
-kernel32.QueryFullProcessImageNameW.argtypes = [
-    wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD),
-]
-kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
 kernel32.CreateEventW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR]
 kernel32.CreateEventW.restype = wintypes.HANDLE
 kernel32.SetEvent.argtypes = [wintypes.HANDLE]
@@ -71,85 +60,6 @@ kernel32.WaitForMultipleObjects.argtypes = [
     wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE), wintypes.BOOL, wintypes.DWORD,
 ]
 kernel32.WaitForMultipleObjects.restype = wintypes.DWORD
-
-
-class ProcessExitWait:
-    """Espera nativa cancelable: no sondea ni modifica el proceso del juego.
-
-    El trabajador es dueño de los handles. El llamador debe sincronizar cancel()
-    con close(), y cerrar únicamente después de que wait() haya terminado.
-    """
-
-    def __init__(self, handles):
-        self.cancel_handle = kernel32.CreateEventW(None, True, False, None)
-        if not self.cancel_handle:
-            raise ctypes.WinError(ctypes.get_last_error())
-        self.handles = handles
-
-    @classmethod
-    def find(cls, name=GAME_EXECUTABLE):
-        handles = []
-        try:
-            for pid, (_, executable) in process_snapshot().items():
-                if executable.casefold() != name.casefold():
-                    continue
-                # SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION. Sin permisos
-                # de escritura, lectura de memoria ni terminación del juego.
-                handle = kernel32.OpenProcess(0x101000, False, pid)
-                if not handle:
-                    error = ctypes.get_last_error()
-                    if error == 87:  # El proceso terminó entre snapshot y apertura.
-                        continue
-                    raise ctypes.WinError(error)
-                keep = False
-                try:
-                    state = kernel32.WaitForSingleObject(handle, 0)
-                    if state == 0:
-                        continue
-                    if state != WAIT_TIMEOUT:
-                        raise ctypes.WinError(ctypes.get_last_error())
-                    path = ctypes.create_unicode_buffer(32768)
-                    size = wintypes.DWORD(len(path))
-                    if not kernel32.QueryFullProcessImageNameW(handle, 0, path, ctypes.byref(size)):
-                        raise ctypes.WinError(ctypes.get_last_error())
-                    if ntpath.basename(path.value).casefold() == name.casefold():
-                        handles.append(handle)
-                        keep = True
-                finally:
-                    if not keep:
-                        kernel32.CloseHandle(handle)
-            if not handles:
-                return None
-            result = cls(handles)
-            handles = []  # Propiedad transferida a la espera.
-            return result
-        finally:
-            for handle in handles:
-                kernel32.CloseHandle(handle)
-
-    def wait(self):
-        # El evento de cancelación tiene prioridad si ambos están señalados.
-        # Varios procesos se esperan en secuencia, sin temporizadores ni sondeo.
-        for handle in self.handles:
-            pair = (wintypes.HANDLE * 2)(self.cancel_handle, handle)
-            result = kernel32.WaitForMultipleObjects(2, pair, False, INFINITE)
-            if result == 0:
-                return False
-            if result != 1:
-                raise ctypes.WinError(ctypes.get_last_error())
-        return True
-
-    def cancel(self):
-        if not kernel32.SetEvent(self.cancel_handle):
-            raise ctypes.WinError(ctypes.get_last_error())
-
-    def close(self):
-        for handle in self.handles:
-            kernel32.CloseHandle(handle)
-        self.handles = []
-        if self.cancel_handle:
-            kernel32.CloseHandle(self.cancel_handle)
-            self.cancel_handle = None
 
 
 class Overlapped(ctypes.Structure):
@@ -260,7 +170,7 @@ class DirectoryChangeWait:
         milliseconds = INFINITE if timeout is None else min(INFINITE - 1, math.ceil(timeout * 1000))
         self.timed_out = False
         result = kernel32.WaitForMultipleObjects(len(values), handles, False, milliseconds)
-        if result == 258:  # WAIT_TIMEOUT: recoger también el I/O pendiente.
+        if result == WAIT_TIMEOUT:  # Recoger también el I/O pendiente.
             self.process_exited = False
             self.timed_out = True
             self._complete(cancel=True)

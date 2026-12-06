@@ -10,10 +10,9 @@ import sys
 import threading
 import time
 import tkinter as tk
-from windows_process import ProcessExitWait, DirectoryChangeWait
-from client_types import LCUError
-from lcu_client import LCUClient
-from standalone_tft import AutoAcceptClient
+from windows_process import DirectoryChangeWait
+from client_types import ClientError
+from standalone_tft import StandaloneTFTClient
 from tft_log import TFTGameWait
 
 
@@ -27,7 +26,6 @@ RETRY_DELAY = 1.0
 ACCEPT_DELAY = 1.0
 UI_POLL_INTERVAL_MS = 250
 SHUTDOWN_TIMEOUT = 5.0
-GAME_PHASES = frozenset(("GameStart", "InProgress", "Reconnect"))
 GAME_PAUSED_MESSAGE = "En partida. Autoaceptación en pausa."
 GAME_ACCEPTED_PAUSED_MESSAGE = "Partida aceptada. Autoaceptación en pausa."
 ACCEPTED_MESSAGE = "¡Aceptada! Esperando jugadores..."
@@ -42,11 +40,6 @@ PHASE_MESSAGES = {
     "Matchmaking": ("Buscando partida en cola...", "#00ff00", READY_INTERVAL),
     "InProgress": ("En partida...", "gray", 10.0),
     "None": ("Cliente conectado. Esperando...", "gray", 1.0),
-    "ChampSelect": ("Preparando partida...", "cyan", 1.0),
-    "GameStart": ("Iniciando partida...", "cyan", 1.0),
-    "Reconnect": ("Esperando reconexión a la partida...", "orange", 1.0),
-    "WaitingForStats": ("Esperando resultados...", "gray", 1.0),
-    "PreEndOfGame": ("Finalizando partida...", "gray", 1.0),
     "EndOfGame": ("Partida finalizada", "gray", 1.0),
 }
 ERROR_MESSAGES = {
@@ -65,7 +58,7 @@ ERROR_MESSAGES = {
 class Activation:
     generation: int
     cancelled: threading.Event = field(default_factory=threading.Event)
-    game_wait: ProcessExitWait | TFTGameWait | DirectoryChangeWait | None = field(default=None, repr=False)
+    game_wait: TFTGameWait | DirectoryChangeWait | None = field(default=None, repr=False)
 
 
 @dataclass
@@ -197,9 +190,9 @@ class AutoAcceptApp:
     """Interfaz en el hilo principal y un trabajador con esperas cancelables."""
 
     def __init__(self, root, *, client_factory=None, clock=time.monotonic,
-                 tray_factory=SystemTray, game_wait_factory=ProcessExitWait.find, start_worker=True):
+                 tray_factory=SystemTray, game_wait_factory=None, start_worker=True):
         self.root = root
-        self.client_factory = client_factory if client_factory is not None else lambda: AutoAcceptClient(LCUClient)
+        self.client_factory = client_factory if client_factory is not None else StandaloneTFTClient
         self.clock = clock
         self.tray_factory = tray_factory
         self.game_wait_factory = game_wait_factory
@@ -366,7 +359,7 @@ class AutoAcceptApp:
             text += f" (HTTP {error.status})"
         message = (activation.generation, text, "red", False)
         if not activation.cancelled.is_set() and message != self.last_emitted:
-            LOG.warning("LCU: %s", error)
+            LOG.warning("Cliente: %s", error)
         self._emit(activation, text, "red")
 
     def _observe(self, ready):
@@ -374,7 +367,7 @@ class AutoAcceptApp:
             self.confirmation = Confirmation()
             return
         current = self.confirmation
-        # LCU devuelve segundos transcurridos: un descenso indica otro aviso.
+        # timer son los segundos desde el aviso: si baja, es un aviso nuevo.
         restarted = (ready.timer is not None and current.last_timer is not None
                      and ready.timer < current.last_timer - 0.25)
         response_reset = (current.last_response in ("Accepted", "Declined")
@@ -425,12 +418,12 @@ class AutoAcceptApp:
         current.attempts += 1
         try:
             client.accept(activation.cancelled)
-        except LCUError as error:
+        except ClientError as error:
             if error.kind == "cancelled":
                 return READY_INTERVAL
             LOG.warning("Aceptación: %s", error)
             if error.kind == "timeout" and current.attempts < MAX_ACCEPT_ATTEMPTS:
-                # Cada vuelta consulta playerResponse antes de reintentar.
+                # Cada vuelta vuelve a comprobar la confirmación antes de reintentar.
                 current.retry_at = self.clock() + RETRY_DELAY
                 self._emit(activation, "Sin respuesta. Comprobando si ya aceptaste...", "orange")
             else:
@@ -451,7 +444,7 @@ class AutoAcceptApp:
         check = getattr(client, "accept_confirmed", None)
         try:
             return check() if callable(check) else None
-        except (LCUError, OSError):
+        except (ClientError, OSError):
             return None
 
     def _emit_accepted(self, client, activation, current):
@@ -472,8 +465,8 @@ class AutoAcceptApp:
         try:
             if activation.cancelled.is_set():
                 return True
-            waiter = (client.create_game_wait(self.game_wait_factory)
-                      if hasattr(client, "create_game_wait") else self.game_wait_factory())
+            # Las pruebas pueden sustituir la espera de la partida.
+            waiter = self.game_wait_factory() if self.game_wait_factory is not None else client.pause_wait()
             self.game_watch_error = False
             if waiter is None:
                 return False
@@ -566,7 +559,7 @@ class AutoAcceptApp:
                 phase = client.get_phase(activation.cancelled)
                 if activation.cancelled.is_set():
                     break
-                if phase in GAME_PHASES:
+                if phase == "InProgress":
                     check_game = True
                     if self._pause_for_game(client, activation):
                         continue
@@ -589,11 +582,11 @@ class AutoAcceptApp:
                     )
                     if self.requeued:
                         text, color = REQUEUED_MESSAGE, "orange"
-                    if phase in GAME_PHASES and self.game_watch_error:
+                    if phase == "InProgress" and self.game_watch_error:
                         text, color = "En partida. Pausa no disponible; consulta mínima.", "orange"
                     self._emit(activation, text, color)
                 reconnect_interval = 1.0
-            except LCUError as error:
+            except ClientError as error:
                 if error.kind == "cancelled":
                     break
                 check_game = True

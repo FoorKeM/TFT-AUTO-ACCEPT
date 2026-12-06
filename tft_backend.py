@@ -10,7 +10,7 @@ import re
 import requests
 from requests.adapters import HTTPAdapter
 
-from client_types import HTTP_TIMEOUT, RIOT_HOST, LCUError, canonical_uuid, tft_parties
+from client_types import HTTP_TIMEOUT, RIOT_HOST, ClientError, canonical_uuid, tft_parties
 
 
 _HOST = re.compile(RIOT_HOST)
@@ -19,7 +19,7 @@ _HOST = re.compile(RIOT_HOST)
 def _identity(value):
     canonical = canonical_uuid(value)
     if canonical is None:
-        raise LCUError("data")
+        raise ClientError("data")
     return canonical
 
 
@@ -28,7 +28,7 @@ class TFTBackendClient:
                  membership_provider=None):
         # Validar antes de construir una sesión o tocar la red.
         if not isinstance(host, str) or not _HOST.fullmatch(host):
-            raise LCUError("data")
+            raise ClientError("data")
         self.subject = _identity(subject)
         self.host = host
         self.token_provider = token_provider
@@ -48,23 +48,23 @@ class TFTBackendClient:
     @staticmethod
     def _check(cancelled):
         if cancelled.is_set():
-            raise LCUError("cancelled")
+            raise ClientError("cancelled")
 
     def _token(self, cancelled):
         self._check(cancelled)
         if self.closed:
-            raise LCUError("connection")
+            raise ClientError("connection")
         token = self.token_provider(cancelled)
         self._check(cancelled)
         if (not isinstance(token, str) or not token or len(token) > 32768
                 or any(character.isspace() for character in token)):
-            raise LCUError("auth")
+            raise ClientError("auth")
         return token
 
     def _request(self, method, path, token, cancelled, *, body=None):
         self._check(cancelled)
         if self.closed:
-            raise LCUError("connection")
+            raise ClientError("connection")
         arguments = {
             "headers": {"Authorization": "Bearer " + token},
             "timeout": HTTP_TIMEOUT,
@@ -77,25 +77,25 @@ class TFTBackendClient:
             response = self.session.request(method, "https://" + self.host + path, **arguments)
         except requests.Timeout:
             self._check(cancelled)
-            raise LCUError("timeout") from None
+            raise ClientError("timeout") from None
         except requests.ConnectionError:
             self._check(cancelled)
-            raise LCUError("connection") from None
+            raise ClientError("connection") from None
         except requests.RequestException:
             self._check(cancelled)
-            raise LCUError("http") from None
+            raise ClientError("http") from None
         try:
             self._check(cancelled)
             status = response.status_code
             if status in (401, 403):
-                raise LCUError("auth", status)
+                raise ClientError("auth", status)
             if method == "GET" and status == 404:
-                raise LCUError("data", status)
+                raise ClientError("data", status)
             if method == "GET" and status == 400 and self._error_code(response) == "PARTY_NOT_FOUND":
-                raise LCUError("party_missing", status)
+                raise ClientError("party_missing", status)
             if status not in ((200,) if method == "GET" else (200, 204)):
-                raise LCUError("http", status)
-        except LCUError:
+                raise ClientError("http", status)
+        except ClientError:
             response.close()
             raise
         return response
@@ -116,28 +116,28 @@ class TFTBackendClient:
         membership = self.membership_provider() if self.membership_provider is not None else None
         self._check(cancelled)
         if membership is None:
-            raise LCUError("http", 400)
+            raise ClientError("http", 400)
         if not isinstance(membership, tuple) or len(membership) != 2:
-            raise LCUError("data")
+            raise ClientError("data")
         if _identity(membership[0]) != self.subject:
-            raise LCUError("auth")
+            raise ClientError("auth")
         party = _identity(membership[1])
         try:
             response = self._request("GET", "/parties-ledge/v1/parties/" + party + "/restrictions",
                                      token, cancelled)
-        except LCUError as error:
+        except ClientError as error:
             if error.kind == "party_missing":
-                raise LCUError("http", 400) from None
+                raise ClientError("http", 400) from None
             raise
         try:
             data = response.json()
         except ValueError:
-            raise LCUError("data") from None
+            raise ClientError("data") from None
         finally:
             response.close()
         self._check(cancelled)
         if not isinstance(data, dict) or "availableQueueIds" not in data:
-            raise LCUError("data")
+            raise ClientError("data")
         return {"puuid": self.subject, "parties": [
             {"puuid": self.subject, "partyId": party, "partyProduct": "tft"},
         ]}
@@ -147,12 +147,12 @@ class TFTBackendClient:
             # Evitar repetir un GET que ya se sabe que falla.
             try:
                 return self._verify_membership(token, cancelled)
-            except LCUError:
+            except ClientError:
                 self.party_missing = False
                 raise
         try:
             response = self._request("GET", "/parties-ledge/v1/players/" + self.subject, token, cancelled)
-        except LCUError as error:
+        except ClientError as error:
             if error.kind != "party_missing":
                 raise
             self.party_missing = True
@@ -160,14 +160,14 @@ class TFTBackendClient:
         try:
             player = response.json()
         except ValueError:
-            raise LCUError("data") from None
+            raise ClientError("data") from None
         finally:
             response.close()
         self._check(cancelled)
         if not isinstance(player, dict):
-            raise LCUError("data")
+            raise ClientError("data")
         if _identity(player.get("puuid")) != self.subject:
-            raise LCUError("auth")
+            raise ClientError("auth")
         # Con RSO, currentParty puede seleccionar LoL aunque la cuenta tenga
         # una membresía TFT activa. Validar esa membresía sin presentar la
         # party de LoL como si fuera la de TFT.
@@ -177,13 +177,13 @@ class TFTBackendClient:
         # currentParty. Aquí sí se exige product=tft y presencia propia.
         party = player.get("currentParty")
         if not isinstance(party, dict):
-            raise LCUError("data")
+            raise ClientError("data")
         _identity(party.get("partyId"))
         if party.get("product") != "tft":
-            raise LCUError("auth")
+            raise ClientError("auth")
         members = party.get("players")
         if not isinstance(members, list) or not members:
-            raise LCUError("data")
+            raise ClientError("data")
         identities = []
         for member in members:
             if isinstance(member, str):
@@ -191,12 +191,12 @@ class TFTBackendClient:
             elif isinstance(member, dict):
                 value = next((member[key] for key in ("puuid", "playerId", "id") if key in member), None)
             else:
-                raise LCUError("data")
+                raise ClientError("data")
             identities.append(_identity(value))
         if len(set(identities)) != len(identities):
-            raise LCUError("data")
+            raise ClientError("data")
         if self.subject not in identities:
-            raise LCUError("auth")
+            raise ClientError("auth")
         return player
 
     def read_player(self, cancelled):
@@ -208,7 +208,7 @@ class TFTBackendClient:
         self._read_player(token, cancelled)
         self._check(cancelled)
         if before_post is not None and not before_post():
-            raise LCUError("cancelled")
+            raise ClientError("cancelled")
         self._check(cancelled)
         response = self._request("POST", "/team-builder-ledge/v3/indicateAfkReadiness", token, cancelled, body={
             "additionalInventoryJWT": "",

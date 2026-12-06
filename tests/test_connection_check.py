@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from client_types import LCUError
+from client_types import ClientError
 from runtime_check import ProbeClient, run_connection_check
 
 
@@ -82,7 +82,7 @@ class ConnectionCheckTests(unittest.TestCase):
         self.client.get_phase.assert_not_called()
 
     def test_transient_error_is_sanitized_and_can_recover(self):
-        self.client.connect.side_effect = [LCUError("connection"), True]
+        self.client.connect.side_effect = [ClientError("connection"), True]
         status, report = self.run_check()
         self.assertEqual(status, 0)
         self.assertEqual(report["errors_kind"], ["connection"])
@@ -113,12 +113,9 @@ class ConnectionCheckTests(unittest.TestCase):
         self.client.close.assert_called_once()
 
     def test_runtime_probe_also_forbids_oauth_authorization_posts(self):
-        module = SimpleNamespace(AutoAcceptClient=Mock(), LCUClient=Mock())
-        ProbeClient(module, standalone=True)
-        standalone_factory = module.AutoAcceptClient.call_args.kwargs["standalone_factory"]
         with patch("standalone_tft.StandaloneTFTClient") as factory:
             with patch("riot_auth.RiotClientAuth") as auth_factory:
-                standalone_factory()
+                ProbeClient(live=True)
                 factory.call_args.kwargs["auth_factory"]()
         auth_factory.assert_called_once_with(allow_authorization=False)
 

@@ -11,7 +11,7 @@ from pathlib import Path
 import re
 import time
 
-from client_types import LCUError, ReadyCheck, canonical_uuid, tft_parties
+from client_types import ClientError, ReadyCheck, canonical_uuid, tft_parties
 from windows_process import DirectoryChangeWait
 
 
@@ -50,7 +50,7 @@ def tft_membership(payload):
         return None
     try:
         found = tft_parties(player.get("parties"), own)
-    except LCUError:
+    except ClientError:
         return None
     if len(found) != 1:
         return None

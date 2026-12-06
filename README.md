@@ -1,6 +1,6 @@
 # TFT AUTO-ACCEPT
 
-Autoaceptador de Windows con ventana compacta y bandeja. Utiliza la API interna de Riot Client y TFT, sin mover el ratón, pulsar teclas, capturar pantalla ni usar OCR. Puede conectarse con TFT ya abierto; no necesita reiniciarlo ni observar su arranque. Conserva el adaptador LCU del cliente anterior, sin filtros de modalidad.
+Autoaceptador de Windows con ventana compacta y bandeja. Utiliza la API interna de Riot Client y TFT, sin mover el ratón, pulsar teclas, capturar pantalla ni usar OCR. Puede conectarse con TFT ya abierto; no necesita reiniciarlo ni observar su arranque. Acepta cualquier cola, sin filtros de modalidad. Solo funciona con el cliente propio de TFT (`TFTClient.exe`); el adaptador para jugar TFT desde el cliente de LoL se retiró en diciembre de 2026.
 
 El código es público. El ejecutable se distribuye en la sección **Releases** de este repositorio.
 
@@ -43,7 +43,7 @@ En colas con más jugadores, si otro jugador no acepta, el servidor devuelve a l
 
 Se permite un solo envío por confirmación del TFT independiente. Si queda incierto por timeout o desconexión, no se repite basándose en un estado anterior. Aparece un aviso para revisar el juego. Desactivar/reactivar no permite duplicar ese intento; una confirmación posterior tiene su propia identidad.
 
-El cliente anterior conserva su API LCU y hasta dos intentos condicionados tras un timeout, porque dispone de una consulta de la respuesta del jugador.
+Si la petición agota el tiempo antes de enviarse la aceptación, se vuelve a comprobar la confirmación y se permite un segundo intento.
 
 ## Consumo, pausa y cierre
 

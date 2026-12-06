@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import requests
 
-from client_types import LCUError
+from client_types import ClientError
 from client_types import MAX_MEMBERSHIPS
 from tft_backend import TFTBackendClient, HTTP_TIMEOUT
 
@@ -49,7 +49,7 @@ class TFTBackendTests(unittest.TestCase):
         self.addCleanup(self.client.close)
 
     def assert_error(self, kind, action):
-        with self.assertRaises(LCUError) as result:
+        with self.assertRaises(ClientError) as result:
             action()
         self.assertEqual(result.exception.kind, kind)
         return result.exception

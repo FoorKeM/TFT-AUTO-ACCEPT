@@ -14,7 +14,7 @@ UUID_PATTERN = r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
 _UUID = re.compile(UUID_PATTERN)
 
 
-class LCUError(Exception):
+class ClientError(Exception):
     """Error sanitizado: nunca incorpora credenciales ni respuestas completas."""
 
     def __init__(self, kind, status=None):
@@ -49,23 +49,23 @@ def canonical_uuid(value):
 def tft_parties(memberships, subject):
     """Parties TFT de la lista de membresías propia.
 
-    Lanza LCUError si la lista es anómala o contiene a otro jugador.
+    Lanza ClientError si la lista es anómala o contiene a otro jugador.
     """
     if not isinstance(memberships, list) or len(memberships) > MAX_MEMBERSHIPS:
-        raise LCUError("data")
+        raise ClientError("data")
     seen, found = set(), []
     for member in memberships:
         if not isinstance(member, dict):
-            raise LCUError("data")
+            raise ClientError("data")
         member_id = canonical_uuid(member.get("puuid"))
         if member_id is None:
-            raise LCUError("data")
+            raise ClientError("data")
         if member_id != subject:
-            raise LCUError("auth")
+            raise ClientError("auth")
         party = canonical_uuid(member.get("partyId"))
         product = member.get("partyProduct")
         if party is None or not isinstance(product, str) or not product or (product, party) in seen:
-            raise LCUError("data")
+            raise ClientError("data")
         seen.add((product, party))
         if product == "tft":
             found.append(party)
