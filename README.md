@@ -31,7 +31,7 @@ No hay telemetría, actualizaciones automáticas ni envíos a servidores del pro
 
 Las credenciales no se guardan en archivos propios. El registro local contiene fechas, estados y tipos de error, con rotación; no guarda tokens ni identificadores de cuenta y no se envía. Los diagnósticos omiten el texto arbitrario de las excepciones para evitar copiar datos sensibles.
 
-Descarga el ejecutable de los releases de este repositorio y comprueba las sumas SHA256 publicadas. El código fuente y los tests permiten revisar el comportamiento; la revisión no constituye una garantía absoluta frente a cualquier vulnerabilidad.
+Descarga el ejecutable de los releases de este repositorio y comprueba las sumas SHA256 publicadas. El EXE no está firmado. Para reducir los falsos positivos de los antivirus, el release usa un cargador de PyInstaller compilado desde su código fuente, datos de versión, icono propio y no usa UPX. Si Windows Defender aun así lo bloquea, puedes permitirlo desde **Historial de protección** después de comprobar la suma SHA256. El código fuente y los tests permiten revisar el comportamiento; la revisión no constituye una garantía absoluta frente a cualquier vulnerabilidad.
 
 ## Confirmaciones y errores
 
@@ -84,4 +84,4 @@ Las dependencias de ejecución están en `requirements.txt`; las de empaquetado,
 
 `build.ps1` construye en una carpeta temporal, ejecuta los diagnósticos del EXE, comprueba la terminación de sus dos procesos y guarda una copia del ejecutable anterior antes de sustituirlo. Los diagnósticos gráficos usan un escritorio aislado.
 
-Cada publicación en `main` genera un release nuevo con EXE, ZIP y SHA256, conservando los anteriores. Los entornos, registros y herramientas de investigación quedan excluidos del repositorio.
+Cada publicación en `main` genera un release nuevo con EXE, ZIP y SHA256, conservando los anteriores. El workflow recompila el cargador de PyInstaller con MSVC (`PYINSTALLER_COMPILE_BOOTLOADER=1`) y falla si sigue el precompilado. Una compilación local sin compilador de C usa el cargador precompilado. Los entornos, registros y herramientas de investigación quedan excluidos del repositorio.
