@@ -39,6 +39,33 @@ jobs:
           & .\.venv\Scripts\python.exe -m pip install -r requirements-lock.txt
           if ($LASTEXITCODE -ne 0) { throw 'No se pudieron instalar las dependencias' }
 
+      # El cargador precompilado de PyInstaller es el mismo que usa mucho
+      # malware y los antivirus lo marcan. Se compila uno propio con MSVC.
+      - name: Compilar el cargador de PyInstaller
+        env:
+          PYINSTALLER_COMPILE_BOOTLOADER: '1'
+        run: |
+          $python = '.\.venv\Scripts\python.exe'
+          function Get-Bootloader {
+            $package = & $python -c 'import os, PyInstaller; print(os.path.dirname(PyInstaller.__file__))'
+            (Get-FileHash -LiteralPath (Join-Path $package 'bootloader\Windows-64bit-intel\runw.exe')).Hash
+          }
+          $before = Get-Bootloader
+          $version = (Select-String -LiteralPath requirements-lock.txt -Pattern '^pyinstaller==(.+)$').Matches[0].Groups[1].Value
+          & $python -m pip install --force-reinstall --no-deps --no-binary pyinstaller "pyinstaller==$version"
+          if ($LASTEXITCODE -ne 0) { throw 'No se pudo compilar PyInstaller' }
+          $after = Get-Bootloader
+          if ($before -eq $after) { throw 'Se sigue usando el cargador precompilado' }
+
+      - name: Calcular la versión
+        run: |
+          $baseVersion = (Get-Content -LiteralPath VERSION -Raw).Trim()
+          if ($baseVersion -notmatch '^(\d+)\.(\d+)\.(\d+)$') {
+            throw 'VERSION no contiene una versión válida'
+          }
+          $patch = [int]$Matches[3] + [int]$env:GITHUB_RUN_NUMBER - 1
+          "TFT_AUTO_ACCEPT_VERSION=$($Matches[1]).$($Matches[2]).$patch" | Add-Content -LiteralPath $env:GITHUB_ENV
+
       - name: Probar y generar TFT AUTO-ACCEPT.exe
         run: .\build.ps1
 
@@ -47,12 +74,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          $baseVersion = (Get-Content -LiteralPath VERSION -Raw).Trim()
-          if ($baseVersion -notmatch '^(\d+)\.(\d+)\.(\d+)$') {
-            throw 'VERSION no contiene una versión válida'
-          }
-          $patch = [int]$Matches[3] + [int]$env:GITHUB_RUN_NUMBER - 1
-          $tag = "v$($Matches[1]).$($Matches[2]).$patch"
+          $tag = "v$env:TFT_AUTO_ACCEPT_VERSION"
           $exe = Join-Path $PWD 'dist\TFT AUTO-ACCEPT.exe'
           $zip = Join-Path $PWD 'dist\TFT-AUTO-ACCEPT.zip'
           Compress-Archive -LiteralPath $exe -DestinationPath $zip -Force
