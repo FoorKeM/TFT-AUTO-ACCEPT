@@ -7,12 +7,9 @@ import os
 from pathlib import Path
 import re
 import time
-import warnings
 
-import requests
-from urllib3.exceptions import InsecureRequestWarning
-
-from client_types import HTTP_TIMEOUT, Credentials, ClientError, canonical_uuid
+from client_types import Credentials, ClientError, canonical_uuid
+from http_client import HttpConnectionError, HttpError, HttpsSession, HttpTimeout
 
 
 CLIENT_ID = "teamfighttactics-client"
@@ -61,9 +58,8 @@ class RiotClientAuth:
     """
 
     def __init__(self, session=None, lockfile=None, *, allow_authorization=True, clock=time.time):
-        self.session = session if session is not None else requests.Session()
-        self.session.trust_env = False
-        self.session.verify = False  # Certificado local de Riot Client.
+        # Riot Client usa un certificado propio en 127.0.0.1.
+        self.session = session if session is not None else HttpsSession(verify=False)
         # Riot Client guarda puerto y clave de su API local en este archivo
         # mientras está abierto. No hace falta leer procesos ni abrir PowerShell.
         self.lockfile = lockfile or riot_client_lockfile()
@@ -120,19 +116,15 @@ class RiotClientAuth:
         self._check(cancelled)
         if not self.credentials:
             raise ClientError("connection")
-        arguments = {"timeout": HTTP_TIMEOUT, "allow_redirects": False}
-        if request_body is not None:
-            arguments["json"] = request_body
+        arguments = {} if request_body is None else {"json": request_body}
         try:
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", InsecureRequestWarning)
-                response = self.session.request(
-                    method, f"https://127.0.0.1:{self.credentials.port}{path}", **arguments)
-        except requests.Timeout:
+            response = self.session.request(
+                method, f"https://127.0.0.1:{self.credentials.port}{path}", **arguments)
+        except HttpTimeout:
             raise ClientError("timeout") from None
-        except requests.ConnectionError:
+        except HttpConnectionError:
             raise ClientError("connection") from None
-        except requests.RequestException:
+        except HttpError:
             raise ClientError("http") from None
         try:
             if response.status_code == 404 and allow_missing:

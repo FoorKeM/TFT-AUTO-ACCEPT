@@ -4,11 +4,10 @@ import threading
 import unittest
 from unittest.mock import Mock
 
-import requests
-
 from client_types import ClientError
 from client_types import MAX_MEMBERSHIPS
-from tft_backend import TFTBackendClient, HTTP_TIMEOUT
+from http_client import HttpConnectionError, HttpError, HttpTimeout
+from tft_backend import TFTBackendClient
 
 
 SUBJECT = "00000000-0000-4000-8000-000000000001"
@@ -65,20 +64,10 @@ class TFTBackendTests(unittest.TestCase):
 
     def test_reads_only_own_player_over_verified_https_without_proxies_redirects_or_retries(self):
         self.assertEqual(self.client.read_player(self.cancelled), player())
-        self.factory.assert_called_once()
-        self.assertIs(self.session.trust_env, False)
-        self.assertIs(self.session.verify, True)
-        self.assertEqual(self.session.proxies, {})
-        self.assertIsNone(self.session.auth)
-        self.assertNotIn("Authorization", self.session.headers)
-        adapter = self.session.mount.call_args.args[1]
-        self.assertEqual(adapter.max_retries.total, 0)
+        self.factory.assert_called_once_with(verify=True)
         args, kwargs = self.session.request.call_args
         self.assertEqual(args, ("GET", f"https://{HOST}/parties-ledge/v1/players/{SUBJECT}"))
-        self.assertEqual(kwargs["timeout"], HTTP_TIMEOUT)
-        self.assertIs(kwargs["verify"], True)
-        self.assertIs(kwargs["allow_redirects"], False)
-        self.assertEqual(kwargs["headers"]["Authorization"], "Bearer opaque-own-gaps-token")
+        self.assertEqual(kwargs, {"headers": {"Authorization": "Bearer opaque-own-gaps-token"}})
 
     def test_accept_validates_context_then_sends_exact_body_and_does_not_parse_empty_success(self):
         for status in (200, 204):
@@ -125,7 +114,7 @@ class TFTBackendTests(unittest.TestCase):
         self.assertEqual(self.session.request.call_count, 1)
 
     def test_cancel_during_post_or_timeout_takes_priority(self):
-        for effect in (response(204), requests.Timeout("sensitive response")):
+        for effect in (response(204), HttpTimeout()):
             with self.subTest(effect=type(effect).__name__):
                 self.cancelled.clear()
                 self.session.reset_mock()
@@ -148,17 +137,16 @@ class TFTBackendTests(unittest.TestCase):
                 self.assertEqual(error.status, status)
 
     def test_transport_errors_are_sanitized(self):
-        for error, kind in ((requests.Timeout("secret"), "timeout"),
-                            (requests.ConnectionError("secret"), "connection"),
-                            (requests.exceptions.SSLError("secret"), "connection"),
-                            (requests.RequestException("secret"), "http")):
+        for error, kind in ((HttpTimeout("secret"), "timeout"),
+                            (HttpConnectionError("secret"), "connection"),
+                            (HttpError("secret"), "http")):
             with self.subTest(kind=kind):
                 self.session.request.side_effect = error
                 result = self.assert_error(kind, lambda: self.client.read_player(self.cancelled))
                 self.assertNotIn("secret", str(result))
 
     def test_timeout_post_is_not_retried_by_backend(self):
-        self.session.request.side_effect = [response(), requests.Timeout("secret")]
+        self.session.request.side_effect = [response(), HttpTimeout("secret")]
         self.assert_error("timeout", lambda: self.client.accept(self.cancelled))
         self.assertEqual(self.session.request.call_count, 2)
 

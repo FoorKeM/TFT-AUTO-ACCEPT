@@ -1,4 +1,2 @@
-requests==2.34.2
-urllib3==2.7.0
 pystray==0.19.5
 Pillow==12.3.0

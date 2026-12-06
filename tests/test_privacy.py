@@ -43,14 +43,14 @@ class DiagnosticPrivacyTests(unittest.TestCase):
         tray._win32 = ModuleType("pystray._win32")
         with patch.dict(sys.modules, {"pystray": tray, "pystray._win32": tray._win32}):
             with patch("ui_check.ctypes.WinDLL"), patch("ui_check.tk.Tk", return_value=self.root):
-                with patch("requests.Session.request") as request:
+                with patch("http_client.HttpsSession.request") as request:
                     status = ui_run_check(self.report, self.app_factory)
         request.assert_not_called()
         self.assert_private_report(status)
 
     def test_runtime_report_redacts_unexpected_constructor_error(self):
         with patch("runtime_check.tk.Tk", return_value=self.root):
-            with patch("requests.Session.request") as request:
+            with patch("http_client.HttpsSession.request") as request:
                 status = runtime_run_check(self.report, self.app_factory)
         request.assert_not_called()
         self.assert_private_report(status)

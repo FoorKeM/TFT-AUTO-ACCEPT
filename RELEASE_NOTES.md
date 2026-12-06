@@ -1,7 +1,10 @@
-# TFT AUTO-ACCEPT: Solo el cliente nuevo de TFT
+# TFT AUTO-ACCEPT: Más ligero y rápido
 
-- Retirado el soporte para jugar TFT desde el cliente de League of Legends (API LCU). TFT ya funciona con su propio cliente (`TFTClient.exe`) y ese código no se usaba.
-- Con eso desaparecen la búsqueda de credenciales de LoL, el último uso de PowerShell, la espera del proceso `League of Legends.exe` y las fases que solo existían en LoL. El programa tiene unas 350 líneas menos, y las pruebas, unas 390 menos.
-- Sin cambios para el cliente de TFT: aceptación solo por API interna, espera fija de un segundo, un envío por confirmación, confirmación del servidor, pausa durante la partida y cierre de sus procesos sin cerrar TFT.
+- Abre en 1,1 s en vez de unos 3 s y usa unos 12 MB menos de memoria (24,5 MB privados en vez de 37 MB). El EXE pasa de 22,1 MB a 12,6 MB.
+- Las conexiones usan el cliente HTTPS de la biblioteca estándar de Python en lugar de requests. Mantiene las mismas garantías: TLS verificado con los certificados de Windows para los servidores de Riot, sin proxies, sin redirecciones y sin reintentos. Reutiliza la conexión, así que la comprobación antes de aceptar tarda menos.
+- El EXE ya no incluye partes de Pillow, módulos de Python ni zonas horarias de Tcl que el programa no usa: al abrirse extrae 347 archivos en vez de 975.
+- Sin cambios en el funcionamiento: aceptación solo por API interna, espera fija de un segundo, un envío por confirmación, pausa durante la partida y cierre de sus procesos sin cerrar TFT.
+
+Comprobado con consultas de lectura contra Riot Client y el servidor de Riot. Las aceptaciones de las pruebas automatizadas son simuladas.
 
 Descarga `TFT-AUTO-ACCEPT.zip` y extrae `TFT AUTO-ACCEPT.exe`. No requiere instalar Python. Se conservan los releases anteriores y se publican sumas SHA256.

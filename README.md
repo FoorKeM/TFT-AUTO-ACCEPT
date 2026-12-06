@@ -21,7 +21,7 @@ Antes de aceptar, consulta el jugador propio y comprueba su membresía TFT. La A
 
 Con el cliente de TFT actualizado en diciembre de 2026 (lanzador `TFTClient.exe`), esa consulta puede responder `PARTY_NOT_FOUND` aunque el juego tenga su party TFT activa. En ese caso se usa la membresía propia que el juego recibe del servicio de parties y anota en su registro (PUUID propio, `partyId` y `partyProduct: tft`). Después se comprueba con el mismo token que esa party existe y es accesible. Si falta o no coincide, no se acepta. Mientras la conexión siga abierta, las siguientes aceptaciones van directamente a esa comprobación y se ahorran la consulta que ya se sabe que falla.
 
-Los tokens permanecen en RAM. Las conexiones remotas verifican TLS y no usan proxies, redirecciones ni reintentos automáticos. La conexión local se limita a 127.0.0.1. El programa final prescinde del proxy SDK del juego, de la preparación YAML, de WAMP y de la cache de funnel.
+Los tokens permanecen en RAM. Las conexiones usan el cliente HTTPS de la biblioteca estándar de Python (`http_client.py`). Las remotas verifican TLS con los certificados de Windows y no usan proxies, redirecciones ni reintentos automáticos; cada respuesta se limita a 1 MB. La conexión local se limita a 127.0.0.1. El programa final prescinde del proxy SDK del juego, de la preparación YAML, de WAMP y de la cache de funnel.
 
 ## Privacidad
 
@@ -80,7 +80,7 @@ py -3.12 -m venv .venv
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-Las dependencias de ejecución están en `requirements.txt`; las de empaquetado, en `requirements-lock.txt`. Se retiraron PyYAML y websocket-client al eliminar la dependencia del proxy SDK. Se conserva el antiguo `venv` sin utilizarlo.
+Las dependencias de ejecución están en `requirements.txt` (solo pystray y Pillow); las de empaquetado, en `requirements-lock.txt`. Se retiraron PyYAML y websocket-client al eliminar la dependencia del proxy SDK, y requests al pasar a la biblioteca estándar. El spec excluye los módulos que el programa no usa y las zonas horarias de Tcl.
 
 `build.ps1` construye en una carpeta temporal, ejecuta los diagnósticos del EXE, comprueba la terminación de sus dos procesos y guarda una copia del ejecutable anterior antes de sustituirlo. Los diagnósticos gráficos usan un escritorio aislado.
 

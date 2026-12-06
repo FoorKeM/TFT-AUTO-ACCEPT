@@ -10,10 +10,8 @@ import threading
 import unittest
 from unittest.mock import Mock, patch
 
-import requests
-
 from client_types import Credentials, ClientError
-from client_types import HTTP_TIMEOUT
+from http_client import HttpConnectionError, HttpTimeout
 from riot_auth import (AUTHORIZATION_PATH, AUTHORIZATIONS_PATH, CLIENT_ID,
                        TFT_AUTHORIZATION_PATH, RiotClientAuth, read_lockfile, riot_client_lockfile)
 
@@ -71,10 +69,8 @@ class RiotAuthTests(unittest.TestCase):
             "https://127.0.0.1:12345" + TFT_AUTHORIZATION_PATH,
         ])
         self.assertEqual(self.session.auth, ("riot", "UNIT_LOCAL_SECRET"))
-        self.assertFalse(self.session.trust_env)
-        self.assertFalse(self.session.verify)
         for call in self.session.request.call_args_list:
-            self.assertEqual(call.kwargs, {"timeout": HTTP_TIMEOUT, "allow_redirects": False})
+            self.assertEqual(call.kwargs, {})
 
     def test_missing_authorization_is_created_once_then_verified_by_get(self):
         post = response(status=204)
@@ -85,7 +81,6 @@ class RiotAuthTests(unittest.TestCase):
         self.assertEqual(request.args[1], "https://127.0.0.1:12345" + AUTHORIZATIONS_PATH)
         self.assertEqual(request.kwargs, {
             "json": {"clientId": CLIENT_ID, "keepAlive": False},
-            "timeout": HTTP_TIMEOUT, "allow_redirects": False,
         })
         post.json.assert_not_called()
         post.close.assert_called_once()
@@ -108,13 +103,13 @@ class RiotAuthTests(unittest.TestCase):
                 self.assertNotIn("POST", self.methods())
 
     def test_timeout_after_create_reads_authorization_before_returning_token(self):
-        self.replies(response(status=404), requests.Timeout("UNIT_LOCAL_SECRET"),
+        self.replies(response(status=404), HttpTimeout("UNIT_LOCAL_SECRET"),
                      response(authorized()))
         self.assertEqual(self.auth.get_token(self.event), jwt())
         self.assertEqual(self.methods(), ["GET", "GET", "POST", "GET"])
 
     def test_timeout_without_authorization_never_repeats_post_after_reactivation(self):
-        self.replies(response(status=404), requests.Timeout("UNIT_LOCAL_SECRET"),
+        self.replies(response(status=404), HttpTimeout("UNIT_LOCAL_SECRET"),
                      response(status=404), response({"subject": SUBJECT}), response(status=404))
         self.assert_error("timeout", lambda: self.auth.get_token(self.event))
         self.auth.disconnect()
@@ -180,7 +175,7 @@ class RiotAuthTests(unittest.TestCase):
         self.assertNotIn("POST", self.methods())
 
     def test_post_connection_error_does_not_reissue_post_on_next_call(self):
-        self.replies(response(status=404), requests.ConnectionError("UNIT_SECRET"),
+        self.replies(response(status=404), HttpConnectionError("UNIT_SECRET"),
                      response(authorized()))
         self.assert_error("connection", lambda: self.auth.get_token(self.event))
         self.assertEqual(self.auth.get_token(self.event), jwt())
@@ -220,6 +215,11 @@ class RiotAuthTests(unittest.TestCase):
                 self.assertEqual(read_lockfile("unused"), expected)
         with patch.object(Path, "read_text", side_effect=PermissionError):
             self.assertIsNone(read_lockfile("unused"))
+
+    def test_default_session_is_local_and_skips_only_the_local_certificate(self):
+        auth = RiotClientAuth()
+        self.assertFalse(auth.session.verify)
+        self.assertEqual(auth.session.connections, {})
 
     def test_credential_repr_hides_token(self):
         self.assertNotIn("UNIT_LOCAL_SECRET", repr(self.credentials))
