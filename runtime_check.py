@@ -13,6 +13,7 @@ import threading
 import time
 import tkinter as tk
 
+from client_types import ReadyCheck
 from windows_process import ProcessExitWait, kernel32
 
 
@@ -177,7 +178,7 @@ class ProbeClient:
     def get_ready_check(self, cancelled):
         if self.real:
             return None  # El diagnóstico de lectura nunca habilita un POST.
-        return self.module.ReadyCheck("InProgress", "None", time.monotonic() - self.started)
+        return ReadyCheck("InProgress", "None", time.monotonic() - self.started)
 
     def accept(self, cancelled):
         if self.real:

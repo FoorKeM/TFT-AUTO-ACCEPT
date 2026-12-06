@@ -6,30 +6,21 @@ responsabilidades del adaptador; este módulo no obtiene ni crea autorizaciones.
 """
 
 import re
-import uuid
 
 import requests
 from requests.adapters import HTTPAdapter
 
-from client_types import LCUError
+from client_types import HTTP_TIMEOUT, RIOT_HOST, LCUError, canonical_uuid, tft_parties
 
 
-HTTP_TIMEOUT = (1.0, 2.0)
-# parties contiene las membresías del propio jugador por producto, no el roster
-# de una partida. Un margen de 64 evita procesar una lista anómala sin limitar
-# los tamaños de cola ni el número de jugadores de un lobby.
-MAX_MEMBERSHIPS = 64
-_HOST = re.compile(r"[a-z0-9-]+\.lol\.sgp\.pvp\.net")
-_UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+_HOST = re.compile(RIOT_HOST)
 
 
 def _identity(value):
-    if not isinstance(value, str) or not _UUID.fullmatch(value):
+    canonical = canonical_uuid(value)
+    if canonical is None:
         raise LCUError("data")
-    try:
-        return str(uuid.UUID(value))
-    except ValueError:
-        raise LCUError("data") from None
+    return canonical
 
 
 class TFTBackendClient:
@@ -51,6 +42,8 @@ class TFTBackendClient:
         self.session.headers = {"Accept": "application/json"}
         self.session.mount("https://", HTTPAdapter(max_retries=0))
         self.closed = False
+        # El GET del jugador ya respondió PARTY_NOT_FOUND con esta conexión.
+        self.party_missing = False
 
     @staticmethod
     def _check(cancelled):
@@ -150,11 +143,19 @@ class TFTBackendClient:
         ]}
 
     def _read_player(self, token, cancelled):
+        if self.party_missing:
+            # Evitar repetir un GET que ya se sabe que falla.
+            try:
+                return self._verify_membership(token, cancelled)
+            except LCUError:
+                self.party_missing = False
+                raise
         try:
             response = self._request("GET", "/parties-ledge/v1/players/" + self.subject, token, cancelled)
         except LCUError as error:
             if error.kind != "party_missing":
                 raise
+            self.party_missing = True
             return self._verify_membership(token, cancelled)
         try:
             player = response.json()
@@ -170,28 +171,8 @@ class TFTBackendClient:
         # Con RSO, currentParty puede seleccionar LoL aunque la cuenta tenga
         # una membresía TFT activa. Validar esa membresía sin presentar la
         # party de LoL como si fuera la de TFT.
-        if "parties" in player:
-            memberships = player["parties"]
-            if not isinstance(memberships, list) or len(memberships) > MAX_MEMBERSHIPS:
-                raise LCUError("data")
-            seen = set()
-            own_tft = False
-            for member in memberships:
-                if not isinstance(member, dict):
-                    raise LCUError("data")
-                if _identity(member.get("puuid")) != self.subject:
-                    raise LCUError("auth")
-                identity = _identity(member.get("partyId"))
-                product = member.get("partyProduct")
-                if not isinstance(product, str) or not product:
-                    raise LCUError("data")
-                key = product, identity
-                if key in seen:
-                    raise LCUError("data")
-                seen.add(key)
-                own_tft = own_tft or product == "tft"
-            if own_tft:
-                return player
+        if "parties" in player and tft_parties(player["parties"], self.subject):
+            return player
         # Compatibilidad con respuestas GAPS/anteriores que acreditan TFT en
         # currentParty. Aquí sí se exige product=tft y presencia propia.
         party = player.get("currentParty")
@@ -223,8 +204,7 @@ class TFTBackendClient:
 
     def accept(self, cancelled, *, before_post=None):
         token = self._token(cancelled)
-        # Un mismo token debe acreditar la cuenta y el contexto TFT antes del
-        # envío. No consultar /parties/{id}: la ruta real puede devolver 403.
+        # Un mismo token debe acreditar la cuenta y el contexto TFT antes del envío.
         self._read_player(token, cancelled)
         self._check(cancelled)
         if before_post is not None and not before_post():

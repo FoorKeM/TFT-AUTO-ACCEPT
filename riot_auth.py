@@ -3,11 +3,12 @@
 import base64
 import json
 import math
+import os
+from pathlib import Path
 import re
 import time
-from uuid import UUID
 
-from client_types import LCUError
+from client_types import LCUError, canonical_uuid
 from lcu_client import LCUClient
 
 
@@ -18,14 +19,14 @@ TFT_AUTHORIZATION_PATH = AUTHORIZATIONS_PATH + "/" + CLIENT_ID
 _JWT = re.compile(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")
 
 
+def riot_client_lockfile():
+    local = os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local"
+    return Path(local) / "Riot Games" / "Riot Client" / "Config" / "lockfile"
+
+
 def _subject(value):
-    if not isinstance(value, str):
-        raise LCUError("data")
-    try:
-        canonical = str(UUID(value))
-    except ValueError:
-        raise LCUError("data") from None
-    if value.lower() != canonical:
+    canonical = canonical_uuid(value)
+    if canonical is None or value.lower() != canonical:
         raise LCUError("data")
     return canonical
 
@@ -39,15 +40,10 @@ class RiotClientAuth(LCUClient):
     incluso tras disconnect(). allow_authorization=False impide ese POST.
     """
 
-    # El proceso de interfaz recibe las credenciales del HTTP local de Riot
-    # Client; RiotClientServices.exe no las incluye en su línea de comandos.
-    PROCESS_NAME = "Riot Client.exe"
-    PROCESS_TIMEOUT = 5
-    LOCKFILES = ()
-
-    def __init__(self, session=None, lockfiles=None, process_runner=None,
-                 process_checker=None, *, allow_authorization=True, clock=time.time):
-        super().__init__(session, lockfiles, process_runner, process_checker)
+    def __init__(self, session=None, lockfile=None, *, allow_authorization=True, clock=time.time):
+        # Riot Client guarda puerto y clave de su API local en este archivo
+        # mientras está abierto. No hace falta leer procesos ni abrir PowerShell.
+        super().__init__(session, (lockfile or riot_client_lockfile(),))
         self.allow_authorization = allow_authorization
         self.clock = clock
         self._subject = None
@@ -61,6 +57,12 @@ class RiotClientAuth(LCUClient):
     def _check(cancelled):
         if cancelled.is_set():
             raise LCUError("cancelled")
+
+    def _candidates(self, cancelled):
+        self._check(cancelled)
+        credentials = self.read_lockfile(self.lockfiles[0])
+        if credentials:
+            yield credentials
 
     def _validate_credentials(self, cancelled):
         data = self._request("GET", AUTHORIZATION_PATH, cancelled)

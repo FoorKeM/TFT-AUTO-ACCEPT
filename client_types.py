@@ -1,6 +1,17 @@
-"""Datos y errores compartidos por los clientes de aceptación."""
+"""Datos, errores y validaciones compartidos por los clientes de aceptación."""
 
 from dataclasses import dataclass, field
+import re
+import uuid
+
+
+HTTP_TIMEOUT = (1.0, 2.0)
+# Membresías del propio jugador por producto, no el roster de una partida.
+# El límite evita procesar una lista anómala.
+MAX_MEMBERSHIPS = 64
+RIOT_HOST = r"[a-z0-9-]+\.lol\.sgp\.pvp\.net"
+UUID_PATTERN = r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+_UUID = re.compile(UUID_PATTERN)
 
 
 class LCUError(Exception):
@@ -26,3 +37,36 @@ class ReadyCheck:
     @property
     def pending(self):
         return self.state == "InProgress" and self.response == "None"
+
+
+def canonical_uuid(value):
+    """UUID en minúsculas, o None si el valor no es un UUID."""
+    if not isinstance(value, str) or not _UUID.fullmatch(value):
+        return None
+    return str(uuid.UUID(value))
+
+
+def tft_parties(memberships, subject):
+    """Parties TFT de la lista de membresías propia.
+
+    Lanza LCUError si la lista es anómala o contiene a otro jugador.
+    """
+    if not isinstance(memberships, list) or len(memberships) > MAX_MEMBERSHIPS:
+        raise LCUError("data")
+    seen, found = set(), []
+    for member in memberships:
+        if not isinstance(member, dict):
+            raise LCUError("data")
+        member_id = canonical_uuid(member.get("puuid"))
+        if member_id is None:
+            raise LCUError("data")
+        if member_id != subject:
+            raise LCUError("auth")
+        party = canonical_uuid(member.get("partyId"))
+        product = member.get("partyProduct")
+        if party is None or not isinstance(product, str) or not product or (product, party) in seen:
+            raise LCUError("data")
+        seen.add((product, party))
+        if product == "tft":
+            found.append(party)
+    return found

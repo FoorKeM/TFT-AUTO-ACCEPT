@@ -6,14 +6,13 @@ from logging.handlers import RotatingFileHandler
 import os
 from pathlib import Path
 import queue
-import subprocess
 import sys
 import threading
 import time
 import tkinter as tk
 from windows_process import ProcessExitWait, DirectoryChangeWait
-from client_types import LCUError, Credentials, ReadyCheck
-from lcu_client import LCUClient, HTTP_TIMEOUT
+from client_types import LCUError
+from lcu_client import LCUClient
 from standalone_tft import AutoAcceptClient
 from tft_log import TFTGameWait
 
@@ -39,7 +38,8 @@ SERVER_CONFIRMED_MESSAGE = "Aceptada. Confirmado por el servidor.\nEl contador d
 BACKGROUND = "#212121"
 PHASE_MESSAGES = {
     "Lobby": ("Esperando en la sala...", "white", 1.0),
-    "Matchmaking": ("Buscando partida en cola...", "#00ff00", 1.0),
+    # En cola se revisa cada medio segundo para detectar antes la partida.
+    "Matchmaking": ("Buscando partida en cola...", "#00ff00", READY_INTERVAL),
     "InProgress": ("En partida...", "gray", 10.0),
     "None": ("Cliente conectado. Esperando...", "gray", 1.0),
     "ChampSelect": ("Preparando partida...", "cyan", 1.0),
@@ -80,8 +80,6 @@ class Confirmation:
     attempts: int = 0
     retry_at: float | None = None
     failure: str | None = None
-
-
 
 
 class SystemTray:

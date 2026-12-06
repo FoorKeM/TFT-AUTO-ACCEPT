@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import re
 
-from client_types import LCUError
+from client_types import RIOT_HOST, UUID_PATTERN, LCUError
 from riot_auth import RiotClientAuth
 from tft_backend import TFTBackendClient
 from tft_log import TFTLog, TFTGameWait
@@ -19,13 +19,11 @@ WAIT_MESSAGES = {
     "launcher": "Esperando la conexión con Riot Client...",
     "metadata": "Esperando los datos de la sala de TFT...",
 }
-_HOST = r"[a-z0-9-]+\.lol\.sgp\.pvp\.net"
-_UUID = r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
 _HTTP_PREFIX = r"^\[[0-9.:-]+\]\[\s*\d+\]RGIOPHttp: UTFTPartiesService::"
-_PLAYER = re.compile(_HTTP_PREFIX + r"SetPlayer: Query Start\s*\|\s*PUT https://(" + _HOST
-                     + r")/parties-ledge/v1/players/(" + _UUID + r")(?=\s|\||$)")
+_PLAYER = re.compile(_HTTP_PREFIX + r"SetPlayer: Query Start\s*\|\s*PUT https://(" + RIOT_HOST
+                     + r")/parties-ledge/v1/players/(" + UUID_PATTERN + r")(?=\s|\||$)")
 _PARTY = re.compile(_HTTP_PREFIX + r"[A-Za-z]+: Query Start\s*\|\s*(?:GET|PUT|POST) https://("
-                    + _HOST + r")/parties-ledge/v1/parties/" + _UUID + r"(?=/|\s|\||$)")
+                    + RIOT_HOST + r")/parties-ledge/v1/parties/" + UUID_PATTERN + r"(?=/|\s|\||$)")
 
 
 def _local_data():
@@ -51,17 +49,6 @@ def _connection_lines(lines, player=None, hosts=None):
         if party:
             hosts.add(party[1])
     return player, hosts
-
-
-def parse_connection_info(path):
-    """Lee hasta 2 MiB: solo PUT propio y host corroborado por una ruta party."""
-    try:
-        with Path(path).open("rb") as stream:
-            block = stream.read(MAX_CONNECTION_INFO_BYTES)
-    except OSError:
-        raise LCUError("log") from None
-    player, hosts = _connection_lines(block.decode("utf-8", errors="replace").splitlines())
-    return player if player is not None and player[0] in hosts else None
 
 
 class StandaloneTFTClient:

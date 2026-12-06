@@ -2,16 +2,20 @@
 
 import base64
 import json
+import os
+from pathlib import Path
+import tempfile
 import threading
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import requests
 
 from client_types import Credentials, LCUError
+import lcu_client
 from lcu_client import HTTP_TIMEOUT, LCUClient
 from riot_auth import (AUTHORIZATION_PATH, AUTHORIZATIONS_PATH, CLIENT_ID,
-                       TFT_AUTHORIZATION_PATH, RiotClientAuth)
+                       TFT_AUTHORIZATION_PATH, RiotClientAuth, riot_client_lockfile)
 
 
 SUBJECT = "11111111-1111-4111-8111-111111111111"
@@ -182,23 +186,27 @@ class RiotAuthTests(unittest.TestCase):
         self.assertEqual(self.auth.get_token(self.event), jwt())
         self.assertEqual(self.methods().count("POST"), 1)
 
-    def test_discovery_uses_credential_holder_process_and_no_lcu_lockfiles(self):
-        checker = Mock(return_value=True)
-        runner = Mock(return_value=Mock(returncode=0, stdout=json.dumps(
-            '"Riot Client.exe" --app-port=12345 --remoting-auth-token=UNIT_LOCAL_SECRET')))
-        auth = RiotClientAuth(session=Mock(), process_checker=checker, process_runner=runner)
-        self.assertEqual(auth.lockfiles, ())
-        self.assertEqual(list(auth._process_credentials(self.event)), [self.credentials])
-        checker.assert_called_once_with("Riot Client.exe")
-        self.assertIn("Name='Riot Client.exe'", runner.call_args.args[0][-1])
-        self.assertNotIn("LeagueClientUx", runner.call_args.args[0][-1])
+    def test_discovery_reads_only_the_riot_client_lockfile(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "lockfile"
+            path.write_text("Riot Client:1:12345:UNIT_LOCAL_SECRET:https", encoding="utf-8")
+            auth = RiotClientAuth(session=Mock(), lockfile=path)
+            with patch.object(lcu_client.subprocess, "Popen") as spawn:
+                self.assertEqual(list(auth._candidates(self.event)), [self.credentials])
+            spawn.assert_not_called()
 
-    def test_missing_process_has_no_network_or_powershell_work(self):
-        checker, runner = Mock(return_value=False), Mock()
-        auth = RiotClientAuth(session=self.session, process_checker=checker, process_runner=runner)
-        self.assert_error("connection", lambda: auth.get_token(self.event))
+    def test_default_lockfile_is_resolved_from_local_app_data(self):
+        with patch.dict(os.environ, {"LOCALAPPDATA": r"X:\Fixture"}):
+            self.assertEqual(riot_client_lockfile(),
+                             Path(r"X:\Fixture\Riot Games\Riot Client\Config\lockfile"))
+
+    def test_missing_lockfile_has_no_network_or_powershell_work(self):
+        with tempfile.TemporaryDirectory() as folder:
+            auth = RiotClientAuth(session=self.session, lockfile=Path(folder) / "lockfile")
+            with patch.object(lcu_client.subprocess, "Popen") as spawn:
+                self.assert_error("connection", lambda: auth.get_token(self.event))
+            spawn.assert_not_called()
         self.session.request.assert_not_called()
-        runner.assert_not_called()
 
     def test_legacy_request_does_not_add_json_body(self):
         client = LCUClient(session=self.session, lockfiles=[])

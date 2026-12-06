@@ -10,9 +10,8 @@ import logging
 from pathlib import Path
 import re
 import time
-import uuid
 
-from client_types import ReadyCheck
+from client_types import LCUError, ReadyCheck, canonical_uuid, tft_parties
 from windows_process import DirectoryChangeWait
 
 
@@ -21,7 +20,6 @@ READY_MAX_AGE = 10.0
 GAME_RECHECK = 15.0
 MAX_BOOTSTRAP_BYTES = 16 * 1024 * 1024
 MAX_PARTY_PAYLOAD = 256 * 1024
-MAX_MEMBERSHIPS = 64
 EVENT = re.compile(
     r"^\[(?P<time>\d{4}\.\d{2}\.\d{2}-\d{2}\.\d{2}\.\d{2}:\d{3})\]"
     r"\[\s*\d+\]TFT: \[(?:Standalone|Client)\] TFTLobbySubsystem_\d+: (?P<message>.*)$"
@@ -40,16 +38,6 @@ MATCH_EVENT = re.compile(
     r"'teambuilder/v1/tbdGameDtoV1/tft' service 'teambuilder' payload '(?P<payload>\{.*\})'$"
 )
 CONFIRMED_PHASES = frozenset(("CHAMPION_SELECT",))
-_UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
-
-
-def _uuid(value):
-    if not isinstance(value, str) or not _UUID.fullmatch(value):
-        return None
-    try:
-        return str(uuid.UUID(value))
-    except ValueError:
-        return None
 
 
 def tft_membership(payload):
@@ -57,26 +45,19 @@ def tft_membership(payload):
     player = payload.get("player") if isinstance(payload, dict) else None
     if not isinstance(player, dict):
         return None
-    own = _uuid(player.get("puuid"))
-    memberships = player.get("parties")
-    if own is None or not isinstance(memberships, list) or len(memberships) > MAX_MEMBERSHIPS:
+    own = canonical_uuid(player.get("puuid"))
+    if own is None:
         return None
-    seen, found = set(), set()
-    for member in memberships:
-        if not isinstance(member, dict) or _uuid(member.get("puuid")) != own:
-            return None
-        party = _uuid(member.get("partyId"))
-        product = member.get("partyProduct")
-        if party is None or not isinstance(product, str) or not product or (product, party) in seen:
-            return None
-        seen.add((product, party))
-        if product == "tft":
-            found.add(party)
+    try:
+        found = tft_parties(player.get("parties"), own)
+    except LCUError:
+        return None
     if len(found) != 1:
         return None
-    party = found.pop()
+    party = found[0]
     current = player.get("currentParty")
-    if isinstance(current, dict) and current.get("product") == "tft" and _uuid(current.get("partyId")) != party:
+    if (isinstance(current, dict) and current.get("product") == "tft"
+            and canonical_uuid(current.get("partyId")) != party):
         return None
     return own, party
 
@@ -150,7 +131,7 @@ class TFTLog:
             return
         if not isinstance(payload, dict):
             return
-        phase, context = payload.get("phaseName"), _uuid(payload.get("contextId"))
+        phase, context = payload.get("phaseName"), canonical_uuid(payload.get("contextId"))
         if not isinstance(phase, str) or context is None:
             return
         if phase == "AFK_CHECK":

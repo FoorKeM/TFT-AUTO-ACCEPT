@@ -21,10 +21,9 @@ module = importlib.util.module_from_spec(module_spec)
 sys.modules[module_spec.name] = module
 module_spec.loader.exec_module(module)
 
-from tft_auto_accept import (
-    ACCEPT_DELAY, AutoAcceptApp, Credentials, HTTP_TIMEOUT,
-    LCUClient, LCUError, ReadyCheck, SystemTray,
-)
+from client_types import Credentials, LCUError, ReadyCheck
+from lcu_client import HTTP_TIMEOUT, LCUClient
+from tft_auto_accept import ACCEPT_DELAY, AutoAcceptApp, SystemTray
 
 
 class Clock:
@@ -318,7 +317,7 @@ class AcceptanceTests(unittest.TestCase):
         self.assertEqual(self.client.accepts, [])
 
     def test_polling_intervals_for_phases_and_errors(self):
-        for phase, expected in (("Lobby", 1), ("Matchmaking", 1), ("FuturePhase", 1),
+        for phase, expected in (("Lobby", 1), ("Matchmaking", 0.5), ("FuturePhase", 1),
                                 ("GameStart", 1), ("Reconnect", 1), ("InProgress", 10)):
             with self.subTest(phase=phase):
                 self.setUp()
@@ -877,7 +876,7 @@ class EfficiencyAndShutdownTests(unittest.TestCase):
         with self.assertRaises(LCUError):
             client.connect(cancelled)
         client.process_runner.assert_not_called()
-        with patch.object(module.subprocess, "Popen") as spawn:
+        with patch.object(subprocess, "Popen") as spawn:
             with self.assertRaises(LCUError):
                 client._run_process(["unused"], cancelled=cancelled, timeout=3)
             spawn.assert_not_called()
@@ -898,7 +897,7 @@ class EfficiencyAndShutdownTests(unittest.TestCase):
                                       creationflags=subprocess.CREATE_NO_WINDOW)
             except LCUError as error:
                 errors.append(error.kind)
-        with patch.object(module.subprocess, "Popen", side_effect=spawn):
+        with patch.object(subprocess, "Popen", side_effect=spawn):
             thread = threading.Thread(target=run)
             thread.start()
             try:
@@ -919,7 +918,7 @@ class EfficiencyAndShutdownTests(unittest.TestCase):
             process = original_popen(*args, **kwargs)
             processes.append(process)
             return process
-        with patch.object(module.subprocess, "Popen", side_effect=spawn):
+        with patch.object(subprocess, "Popen", side_effect=spawn):
             with self.assertRaises(subprocess.TimeoutExpired):
                 LCUClient._run_process([sys.executable, "-c", "import time; time.sleep(30)"],
                                       cancelled=threading.Event(), timeout=0.15,
