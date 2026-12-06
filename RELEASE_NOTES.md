@@ -1,10 +1,7 @@
-# TFT AUTO-ACCEPT: Conexión más rápida y código más simple
+# TFT AUTO-ACCEPT: Solo el cliente nuevo de TFT
 
-- Conexión con Riot Client sin PowerShell: el puerto y la clave de su API local se leen de su archivo `lockfile`. Antes se abría un PowerShell oculto para leer la línea de comandos de otro proceso. Ahora conecta en unas centésimas de segundo, no crea procesos auxiliares y evita un comportamiento que los antivirus vigilan.
-- Aceptación algo más rápida con el cliente nuevo de TFT: en la cola se revisa el registro cada medio segundo (antes, cada segundo) y no se repite una consulta que ya se sabe que falla. La espera fija de un segundo no cambia.
-- Código más simple: se quitaron imports y una función sin uso, y las validaciones de identificadores y de la party TFT están ahora en un solo sitio.
-- Sin cambios en el resto: aceptación solo por API interna, un envío por confirmación, pausa durante la partida y cierre de sus procesos sin cerrar TFT.
-
-Comprobado en un equipo con TFT abierto, solo con consultas de lectura: conexión con Riot Client y lectura de la autorización de TFT en 0,06 s, sin procesos auxiliares. Las aceptaciones de las pruebas automatizadas son simuladas.
+- Retirado el soporte para jugar TFT desde el cliente de League of Legends (API LCU). TFT ya funciona con su propio cliente (`TFTClient.exe`) y ese código no se usaba.
+- Con eso desaparecen la búsqueda de credenciales de LoL, el último uso de PowerShell, la espera del proceso `League of Legends.exe` y las fases que solo existían en LoL. El programa tiene unas 350 líneas menos, y las pruebas, unas 390 menos.
+- Sin cambios para el cliente de TFT: aceptación solo por API interna, espera fija de un segundo, un envío por confirmación, confirmación del servidor, pausa durante la partida y cierre de sus procesos sin cerrar TFT.
 
 Descarga `TFT-AUTO-ACCEPT.zip` y extrae `TFT AUTO-ACCEPT.exe`. No requiere instalar Python. Se conservan los releases anteriores y se publican sumas SHA256.

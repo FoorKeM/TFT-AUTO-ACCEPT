@@ -1,15 +1,10 @@
-"""Pausa por proceso: pruebas simuladas y esperas nativas sobre helpers propios."""
+"""Pausa durante la partida con esperas simuladas."""
 
-import ctypes
-from pathlib import Path
-import subprocess
-import sys
 import threading
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 from test_auto_accept import AutoAcceptApp, Clock, FakeClient, SimulatedEvent, module
-import windows_process as native
 from client_types import ReadyCheck
 
 
@@ -111,9 +106,9 @@ class GamePauseTests(unittest.TestCase):
         self.app._run_activation(self.client, self.activation)
         self.assertIn(module.GAME_ACCEPTED_PAUSED_MESSAGE, self.texts())
 
-    def test_manual_unconfirmed_or_legacy_acceptance_keeps_previous_messages(self):
+    def test_manual_unconfirmed_or_unknown_acceptance_keeps_previous_messages(self):
         cases = (("manual", lambda: True, "Accepted"), ("pending", lambda: False, "None"),
-                 ("legacy", None, "None"))
+                 ("unknown", None, "None"))
         for name, confirmed, response in cases:
             with self.subTest(name=name):
                 self.setUp()
@@ -172,19 +167,16 @@ class GamePauseTests(unittest.TestCase):
                 self.assertNotIn(module.REQUEUED_MESSAGE, texts)
                 self.assertIn(module.PHASE_MESSAGES["Matchmaking"][0], texts)
 
-    def test_all_game_phases_wait_until_process_exits(self):
-        for phase in module.GAME_PHASES:
-            with self.subTest(phase=phase):
-                self.setUp()
-                self.client.phase = phase
-                waiter = FakeWait(self.app.deactivate)
-                self.find.side_effect = [None, waiter]
-                self.app._run_activation(self.client, self.activation)
-                self.assertEqual(self.client.reads, 1)
-                self.assertEqual(self.client.accepts, [])
-                self.assertTrue(waiter.cancelled)
-                self.assertTrue(waiter.closed)
-                self.assertFalse(self.app.is_active)
+    def test_game_phase_waits_until_process_exits(self):
+        self.client.phase = "InProgress"
+        waiter = FakeWait(self.app.deactivate)
+        self.find.side_effect = [None, waiter]
+        self.app._run_activation(self.client, self.activation)
+        self.assertEqual(self.client.reads, 1)
+        self.assertEqual(self.client.accepts, [])
+        self.assertTrue(waiter.cancelled)
+        self.assertTrue(waiter.closed)
+        self.assertFalse(self.app.is_active)
 
     def test_disabled_never_discovers_a_game(self):
         self.app.deactivate()
@@ -244,7 +236,7 @@ class GamePauseTests(unittest.TestCase):
         self.assertTrue(self.client.closed)
         self.assertEqual(self.client.accepts, [])
 
-    def test_process_restart_is_checked_before_any_lcu_request(self):
+    def test_process_restart_is_checked_before_any_client_request(self):
         first = FakeWait(lambda: None)
         second = FakeWait(self.app.deactivate)
         self.find.side_effect = [first, second]
@@ -304,140 +296,5 @@ class GamePauseTests(unittest.TestCase):
         self.assertFalse(waiter.cancelled)
 
 
-class NativeWaitTests(unittest.TestCase):
-    def helper(self):
-        child = subprocess.Popen(
-            [sys.executable, "-B", "-c", "import sys; sys.stdin.buffer.read(1)"],
-            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            creationflags=subprocess.CREATE_NO_WINDOW,
-        )
-        self.addCleanup(self.reap, child)
-        return child
-
-    @staticmethod
-    def reap(child):
-        if child.poll() is None:
-            child.stdin.write(b"x")
-            child.stdin.flush()
-        child.wait(3)
-        child.stdin.close()
-
-    def find_child(self, child):
-        name = Path(sys.executable).name
-        with patch.object(native, "process_snapshot", return_value={child.pid: (0, name)}):
-            return native.ProcessExitWait.find(name)
-
-    def test_native_wait_wakes_on_process_exit(self):
-        child = self.helper()
-        waiter = self.find_child(child)
-        self.addCleanup(waiter.close)
-        result = []
-        thread = threading.Thread(target=lambda: result.append(waiter.wait()), daemon=True)
-        thread.start()
-        try:
-            self.assertTrue(thread.is_alive())
-            child.stdin.write(b"x")
-            child.stdin.flush()
-            child.wait(3)
-            thread.join(2)
-            self.assertEqual(result, [True])
-        finally:
-            waiter.cancel()
-            thread.join(2)
-
-    def test_multiple_game_processes_all_finish_before_resuming(self):
-        children = [self.helper(), self.helper()]
-        name = Path(sys.executable).name
-        snapshot = {child.pid: (0, name) for child in children}
-        with patch.object(native, "process_snapshot", return_value=snapshot):
-            waiter = native.ProcessExitWait.find(name)
-        self.addCleanup(waiter.close)
-        result = []
-        thread = threading.Thread(target=lambda: result.append(waiter.wait()), daemon=True)
-        thread.start()
-        try:
-            first, second = children
-            first.stdin.write(b"x")
-            first.stdin.flush()
-            first.wait(3)
-            self.assertTrue(thread.is_alive())
-            second.stdin.write(b"x")
-            second.stdin.flush()
-            second.wait(3)
-            thread.join(2)
-            self.assertEqual(result, [True])
-        finally:
-            waiter.cancel()
-            thread.join(2)
-
-    def test_native_cancel_wakes_without_terminating_observed_process(self):
-        child = self.helper()
-        waiter = self.find_child(child)
-        self.addCleanup(waiter.close)
-        result = []
-        thread = threading.Thread(target=lambda: result.append(waiter.wait()), daemon=True)
-        thread.start()
-        waiter.cancel()
-        thread.join(2)
-        self.assertFalse(thread.is_alive())
-        self.assertEqual(result, [False])
-        self.assertIsNone(child.poll())
-
-    def test_handles_are_released_after_repeated_native_cancellation(self):
-        from ctypes import wintypes
-        kernel = native.kernel32
-        kernel.GetHandleInformation.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
-        kernel.GetHandleInformation.restype = wintypes.BOOL
-        flags = wintypes.DWORD()
-        child = self.helper()
-        for _ in range(10):
-            waiter = self.find_child(child)
-            owned_handles = [*waiter.handles, waiter.cancel_handle]
-            try:
-                for handle in owned_handles:
-                    self.assertTrue(kernel.GetHandleInformation(handle, ctypes.byref(flags)))
-                waiter.cancel()
-                self.assertFalse(waiter.wait())
-            finally:
-                waiter.close()
-                waiter.close()  # Liberación idempotente.
-            # Verificar nuestros handles, no un contador global que puede bajar
-            # al recogerse otros recursos del proceso durante la prueba.
-            for handle in owned_handles:
-                self.assertFalse(kernel.GetHandleInformation(handle, ctypes.byref(flags)))
-                self.assertEqual(ctypes.get_last_error(), 6)  # ERROR_INVALID_HANDLE
-
-    def test_only_game_name_matches_and_no_handles_are_opened_without_game(self):
-        with patch.object(native, "process_snapshot", return_value={123: (0, "LeagueClientUx.exe")}), \
-             patch.object(native.kernel32, "OpenProcess") as opening:
-            self.assertIsNone(native.ProcessExitWait.find())
-        opening.assert_not_called()
-
-    def test_reused_pid_with_other_executable_is_not_watched(self):
-        child = self.helper()
-        with patch.object(native, "process_snapshot", return_value={child.pid: (0, native.GAME_EXECUTABLE)}):
-            self.assertIsNone(native.ProcessExitWait.find())
-
-    def test_partial_discovery_failure_closes_already_opened_handles(self):
-        child = self.helper()
-        name = Path(sys.executable).name
-        actual_open = native.kernel32.OpenProcess
-        def open_process(access, inherit, pid):
-            if pid == child.pid:
-                return actual_open(access, inherit, pid)
-            ctypes.set_last_error(5)
-            return None
-        with patch.object(native, "process_snapshot", return_value={child.pid: (0, name), 123: (0, name)}), \
-             patch.object(native.kernel32, "OpenProcess", side_effect=open_process), \
-             patch.object(native.kernel32, "CloseHandle", wraps=native.kernel32.CloseHandle) as closing:
-            with self.assertRaises(OSError):
-                native.ProcessExitWait.find(name)
-        self.assertEqual(closing.call_count, 1)
-
-    def test_event_creation_failure_closes_process_handle(self):
-        child = self.helper()
-        with patch.object(native.kernel32, "CreateEventW", return_value=None), \
-             patch.object(native.kernel32, "CloseHandle", wraps=native.kernel32.CloseHandle) as closing:
-            with self.assertRaises(OSError):
-                self.find_child(child)
-        self.assertEqual(closing.call_count, 1)
+if __name__ == "__main__":
+    unittest.main()

@@ -13,8 +13,8 @@ from unittest.mock import Mock
 
 
 from test_auto_accept import AutoAcceptApp, Clock
-from client_types import LCUError
-from standalone_tft import (AutoAcceptClient, StandaloneTFTClient,
+from client_types import ClientError
+from standalone_tft import (StandaloneTFTClient,
                             MAX_CONNECTION_INFO_BYTES)
 from tft_log import TFTLog, TFTGameWait, GAME_RECHECK
 from windows_process import DirectoryChangeWait
@@ -287,7 +287,7 @@ class StandaloneTests(unittest.TestCase):
         self.auth.connected, self.auth.subject = True, SUBJECT
         def connect_auth(cancelled):
             if cancelled.is_set():
-                raise LCUError("cancelled")
+                raise ClientError("cancelled")
             self.auth.connected, self.auth.subject = True, SUBJECT
             return True
         def disconnect_auth():
@@ -300,7 +300,7 @@ class StandaloneTests(unittest.TestCase):
         self.backend = Mock()
         def accept(cancelled, *, before_post):
             if not before_post():
-                raise LCUError("cancelled")
+                raise ClientError("cancelled")
         self.backend.accept.side_effect = accept
         self.backend_factory = Mock(return_value=self.backend)
         self.info = Mock(return_value=(HOST, SUBJECT))
@@ -313,7 +313,7 @@ class StandaloneTests(unittest.TestCase):
         self.assertTrue(self.client.connect(self.event))
 
     def assert_error(self, kind, action):
-        with self.assertRaises(LCUError) as result:
+        with self.assertRaises(ClientError) as result:
             action()
         self.assertEqual(result.exception.kind, kind)
 
@@ -417,7 +417,7 @@ class StandaloneTests(unittest.TestCase):
 
     def test_backend_read_failure_closes_http_and_can_recover_without_new_auth(self):
         self.client.disconnect()
-        self.backend.read_player.side_effect = [LCUError("connection"), None]
+        self.backend.read_player.side_effect = [ClientError("connection"), None]
         self.assert_error("connection", lambda: self.client.connect(self.event))
         self.assertIsNone(self.client.backend)
         self.assertFalse(self.client.connected)
@@ -453,7 +453,7 @@ class StandaloneTests(unittest.TestCase):
     def test_manual_decline_during_backend_get_is_rechecked_before_post(self):
         def backend_get(cancelled, *, before_post):
             self.reader.response = "Declined"
-            if not before_post(): raise LCUError("cancelled")
+            if not before_post(): raise ClientError("cancelled")
             self.fail("A stale confirmation passed the final guard")
         self.backend.accept.side_effect = backend_get
         self.assert_error("cancelled", lambda: self.client.accept(self.event))
@@ -462,7 +462,7 @@ class StandaloneTests(unittest.TestCase):
     def test_timeout_after_post_has_no_automatic_or_reactivation_retry(self):
         def timeout(cancelled, *, before_post):
             self.assertTrue(before_post())
-            raise LCUError("timeout")
+            raise ClientError("timeout")
         self.backend.accept.side_effect = timeout
         self.assert_error("unconfirmed", lambda: self.client.accept(self.event))
         self.client.disconnect()
@@ -471,7 +471,7 @@ class StandaloneTests(unittest.TestCase):
         self.backend.accept.assert_called_once()
 
     def test_timeout_before_post_does_not_consume_confirmation(self):
-        self.backend.accept.side_effect = LCUError("timeout")
+        self.backend.accept.side_effect = ClientError("timeout")
         self.assert_error("timeout", lambda: self.client.accept(self.event))
         self.assertIsNone(self.client.attempted_id)
         def send(cancelled, *, before_post):
@@ -487,14 +487,14 @@ class StandaloneTests(unittest.TestCase):
                 self.backend.accept.reset_mock()
                 def fail(cancelled, *, before_post):
                     self.assertTrue(before_post())
-                    raise LCUError(kind)
+                    raise ClientError(kind)
                 self.backend.accept.side_effect = fail
                 self.assert_error(kind, lambda: self.client.accept(self.event))
                 self.assert_error("unconfirmed", lambda: self.client.accept(self.event))
                 self.backend.accept.assert_called_once()
 
     def test_failure_before_post_allows_recovery_without_consuming_attempt(self):
-        self.backend.accept.side_effect = LCUError("auth")
+        self.backend.accept.side_effect = ClientError("auth")
         self.assert_error("auth", lambda: self.client.accept(self.event))
         self.assertIsNone(self.client.attempted_id)
 
@@ -612,57 +612,25 @@ class ConnectionInfoTests(unittest.TestCase):
         self.assertEqual(client._connection_info(), (HOST, SUBJECT))
 
 
-class RoutingTests(unittest.TestCase):
-    def test_standalone_has_priority_and_does_not_construct_legacy_client(self):
-        legacy, standalone = Mock(), Mock()
-        client = AutoAcceptClient(legacy, standalone_factory=standalone, standalone_present=lambda: True)
-        client.connect(threading.Event())
-        legacy.assert_not_called()
-        standalone.assert_called_once()
-        client.close()
-        standalone.return_value.close.assert_called_once()
+class ClientWaitTests(unittest.TestCase):
+    def test_fast_reconnect_only_while_tft_is_running(self):
+        running = [123]
+        client = StandaloneTFTClient(reader=Mock(), process_finder=lambda: running[0])
+        self.assertTrue(client.fast_reconnect)
+        running[0] = None
+        self.assertFalse(client.fast_reconnect)
+        client.process_finder = Mock(side_effect=OSError)
+        self.assertFalse(client.fast_reconnect)
 
-    def test_standalone_launch_and_exit_switch_backends(self):
-        present = [False]
-        legacy, standalone = Mock(), Mock()
-        client = AutoAcceptClient(legacy, standalone_factory=standalone, standalone_present=lambda: present[0], log_available=lambda: False)
-        event = threading.Event()
-        client.connect(event)
-        self.assertIs(client.active, legacy.return_value)
-        present[0] = True
-        with self.assertRaises(LCUError): client.get_phase(event)
-        client.connect(event)
-        self.assertIs(client.active, standalone.return_value)
-        client.disconnect()
-        present[0] = False
-        client.connect(event)
-        self.assertIs(client.active, legacy.return_value)
-        self.assertEqual(legacy.call_count, 1)
-
-    def test_router_reports_confirmation_only_for_standalone(self):
-        present = [True]
-        legacy, standalone = Mock(), Mock()
-        standalone.return_value.accept_confirmed.return_value = True
-        client = AutoAcceptClient(legacy, standalone_factory=standalone, standalone_present=lambda: present[0],
-                                  log_available=lambda: False)
-        self.assertIsNone(client.accept_confirmed())
-        client.connect(threading.Event())
-        self.assertIs(client.accept_confirmed(), True)
-        present[0] = False
-        client.connect(threading.Event())
-        self.assertIsNone(client.accept_confirmed())
-        legacy.return_value.accept_confirmed.assert_not_called()
-
-    def test_cancelled_or_disconnected_router_never_touches_backends(self):
-        factory = Mock()
-        client = AutoAcceptClient(factory, standalone_present=Mock())
-        event = threading.Event()
-        for action in (client.get_phase, client.get_ready_check, client.accept):
-            with self.assertRaises(LCUError): action(event)
-        event.set()
-        with self.assertRaises(LCUError): client.connect(event)
-        factory.assert_not_called()
-        client.standalone_present.assert_not_called()
+    def test_client_wait_watches_the_log_folder_only_if_it_exists(self):
+        with tempfile.TemporaryDirectory() as folder:
+            factory = Mock()
+            reader = Mock(path=Path(folder) / "TFT.log")
+            client = StandaloneTFTClient(reader=reader, client_wait_factory=factory)
+            self.assertIs(client.create_client_wait(), factory.return_value)
+            factory.assert_called_once_with(Path(folder))
+            reader.path = Path(folder) / "missing" / "TFT.log"
+            self.assertIsNone(client.create_client_wait())
 
 
 class NotificationTests(unittest.TestCase):
@@ -689,8 +657,7 @@ class NotificationTests(unittest.TestCase):
             info_provider=Mock(return_value=(HOST, SUBJECT)),
         )  # Al volver a sala, usar solo autorización y HTTP simulados.
         native_client.get_phase = Mock(wraps=native_client.get_phase)
-        router = AutoAcceptClient(Mock(), standalone_factory=lambda: native_client, standalone_present=lambda: True, log_available=lambda: False)
-        app = AutoAcceptApp(None, client_factory=lambda: router)
+        app = AutoAcceptApp(None, client_factory=lambda: native_client)
         self.addCleanup(lambda: (app.close(), app.wait_closed()))
         return app, native_client, path, child
 

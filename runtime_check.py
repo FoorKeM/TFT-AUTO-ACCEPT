@@ -14,7 +14,6 @@ import time
 import tkinter as tk
 
 from client_types import ReadyCheck
-from windows_process import ProcessExitWait, kernel32
 
 
 def _read_only_standalone_client():
@@ -34,7 +33,7 @@ def run_connection_check(report_path, *, client_factory=None, clock=time.monoton
     mensajes del servidor, rutas de configuración ni excepciones completas.
     Las factorías/reloj permiten verificarlo sin tocar un cliente real.
     """
-    from client_types import LCUError
+    from client_types import ClientError
     if client_factory is None:
         client_factory = _read_only_standalone_client
     cancelled = event_factory()
@@ -73,7 +72,7 @@ def run_connection_check(report_path, *, client_factory=None, clock=time.monoton
                 if report["connected"]:
                     report["ok"] = True
                     break
-            except LCUError as error:
+            except ClientError as error:
                 report["connected"] = False
                 kind = error.kind if error.kind in kinds else "unexpected"
                 if kind not in report["errors_kind"]:
@@ -138,13 +137,31 @@ def process_usage(pid):
         kernel.CloseHandle(handle)
 
 
+class SimulatedGameWait:
+    """Pausa de partida simulada: termina con end() o cancel()."""
+
+    def __init__(self):
+        self.done = threading.Event()
+        self.closed = False
+
+    def wait(self):
+        self.done.wait()
+
+    def end(self):
+        self.done.set()
+
+    def cancel(self):
+        self.done.set()
+
+    def close(self):
+        self.closed = True
+
+
 class ProbeClient:
-    def __init__(self, module, phase="Matchmaking", pause=None, live=False, standalone=False):
-        self.module, self.phase, self.pause = module, phase, pause
-        self.real = (module.AutoAcceptClient(
-                         module.LCUClient, standalone_factory=_read_only_standalone_client,
-                     ) if standalone else
-                     module.LCUClient() if live else None)
+    def __init__(self, phase="Matchmaking", pause=None, live=False, game_wait=None):
+        self.phase, self.pause = phase, pause
+        self.real = _read_only_standalone_client() if live else None
+        self.game_wait = game_wait
         self.reads = self.accepts = 0
         self.closed = False
         self.entered = threading.Event()
@@ -161,10 +178,11 @@ class ProbeClient:
         if self.real:
             self.real.disconnect()
 
-    def create_game_wait(self, fallback):
-        if self.real is not None and hasattr(self.real, "create_game_wait"):
-            return self.real.create_game_wait(fallback)
-        return fallback()
+    def pause_wait(self):
+        if self.real is not None:
+            return self.real.pause_wait()
+        game_wait, self.game_wait = self.game_wait, None  # Solo una partida.
+        return game_wait
 
     def get_phase(self, cancelled):
         self.reads += 1
@@ -195,7 +213,6 @@ class ProbeClient:
 
 
 def run_check(report_path, app_type):
-    module = sys.modules[app_type.__module__]
     report = {"ok": False, "cases": [], "pid": os.getpid(), "logical_cpus": os.cpu_count(),
               "cpu_basis": "100% = un procesador lógico", "includes_bootloader": bool(getattr(sys, "frozen", False))}
     pids = [os.getpid()] + ([os.getppid()] if report["includes_bootloader"] else [])
@@ -212,38 +229,16 @@ def run_check(report_path, app_type):
             ("queue_simulated", "Matchmaking", True, 12, None),
             ("game_simulated", "InProgress", True, 12, None),
             ("game_resume_simulated", "InProgress", True, 4, None),
-            ("client_read_only", "None", False, 10, None),
             ("standalone_read_only", "None", False, 8, None),
             ("exit_during_read", "ReadyCheck", False, 0, "read"),
             ("exit_during_post_simulated", "ReadyCheck", True, 0, "post"),
         ):
-            client = ProbeClient(module, phase, pause, live=name == "client_read_only",
-                                 standalone=name == "standalone_read_only")
+            game_wait = SimulatedGameWait() if name in ("game_simulated", "game_resume_simulated") else None
+            client = ProbeClient(phase, pause, live=name == "standalone_read_only", game_wait=game_wait)
             root = tk.Tk()
             root.attributes("-alpha", 0.0)
             case = {"name": name}
-            game_wait = None
-            if name in ("game_simulated", "game_resume_simulated"):
-                # Señal nativa simulada para representar el cierre del juego.
-                # Las pruebas unitarias usan además procesos auxiliares reales.
-                game_signal = kernel32.CreateEventW(None, True, False, None)
-                if not game_signal:
-                    raise ctypes.WinError(ctypes.get_last_error())
-                try:
-                    game_wait = ProcessExitWait([game_signal])
-                except OSError:
-                    kernel32.CloseHandle(game_signal)
-                    raise
-                offered = [False]
-                def find_game():
-                    if offered[0]:
-                        return None
-                    offered[0] = True
-                    return game_wait
-                finder = find_game
-            else:
-                finder = ProcessExitWait.find if name in ("client_read_only", "standalone_read_only") else lambda: None
-            app = app_type(root, client_factory=lambda: client, game_wait_factory=finder)
+            app = app_type(root, client_factory=lambda: client)
             polling = [0]
             original_drain = app._drain_messages
             def count_polling():
@@ -289,7 +284,7 @@ def run_check(report_path, app_type):
                     def end_game():
                         case["reads_before_game_exit"] = client.reads
                         client.phase = "Matchmaking"
-                        kernel32.SetEvent(game_signal)
+                        game_wait.end()
                     root.after(1000, end_game)
                 root.after(int(seconds * 1000), finish)
 
@@ -310,7 +305,7 @@ def run_check(report_path, app_type):
             assert client.accepts == case["accepts_before_exit"], "Aceptación nueva después de salir"
             assert client.accepts == (1 if pause == "post" else 0), "Aceptación inesperada"
             if game_wait is not None:
-                assert not game_wait.handles and game_wait.cancel_handle is None, "Handle residual"
+                assert game_wait.closed, "Pausa sin cerrar"
             if name == "game_simulated":
                 assert client.reads == 0, "Consulta mientras jugaba"
             if name == "game_resume_simulated":

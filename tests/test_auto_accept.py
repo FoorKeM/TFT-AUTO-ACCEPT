@@ -1,9 +1,7 @@
 """Pruebas sin cliente real: ninguna petición de red ni aceptación de partidas."""
 
 import importlib.util
-import json
 import os
-import time
 import queue
 from pathlib import Path
 import subprocess
@@ -12,7 +10,6 @@ import threading
 import unittest
 from unittest.mock import Mock, patch
 
-import requests
 
 # El archivo conserva el nombre visible pedido, incluidos espacio y guion.
 module_path = Path(__file__).resolve().parents[1] / "TFT AUTO-ACCEPT.py"
@@ -21,8 +18,7 @@ module = importlib.util.module_from_spec(module_spec)
 sys.modules[module_spec.name] = module
 module_spec.loader.exec_module(module)
 
-from client_types import Credentials, LCUError, ReadyCheck
-from lcu_client import HTTP_TIMEOUT, LCUClient
+from client_types import ClientError, ReadyCheck
 from tft_auto_accept import ACCEPT_DELAY, AutoAcceptApp, SystemTray
 
 
@@ -72,7 +68,7 @@ class FakeClient:
     @staticmethod
     def check(cancelled):
         if cancelled.is_set():
-            raise LCUError("cancelled")
+            raise ClientError("cancelled")
 
     def get_phase(self, cancelled):
         self.check(cancelled)
@@ -237,7 +233,7 @@ class AcceptanceTests(unittest.TestCase):
     def test_timeout_already_accepted_is_not_retried(self):
         def timeout():
             self.client.ready = lambda: ReadyCheck("InProgress", "Accepted", self.clock.now)
-            raise LCUError("timeout")
+            raise ClientError("timeout")
         self.client.accept_effect = timeout
         self.run_for(8)
         self.assertEqual(self.client.accepts, [1.0])
@@ -246,7 +242,7 @@ class AcceptanceTests(unittest.TestCase):
     def test_timeout_pending_retries_after_one_second(self):
         def timeout_once():
             if len(self.client.accepts) == 1:
-                raise LCUError("timeout")
+                raise ClientError("timeout")
         self.client.accept_effect = timeout_once
         self.run_for(8)
         self.assertEqual(self.client.accepts, [1.0, 2.0])
@@ -260,7 +256,7 @@ class AcceptanceTests(unittest.TestCase):
     def test_new_confirmation_recovers_after_exhausted_attempts(self):
         def fail_first_confirmation():
             if self.clock.now < 5:
-                raise LCUError("timeout")
+                raise ClientError("timeout")
         self.client.accept_effect = fail_first_confirmation
         self.client.ready = lambda: ReadyCheck("InProgress", "None", self.clock.now % 5)
         self.run_for(10)
@@ -275,7 +271,7 @@ class AcceptanceTests(unittest.TestCase):
     def test_timeout_then_decline_does_not_retry(self):
         def timeout():
             self.client.ready = lambda: ReadyCheck("InProgress", "Declined", self.clock.now)
-            raise LCUError("timeout")
+            raise ClientError("timeout")
         self.client.accept_effect = timeout
         self.run_for(8)
         self.assertEqual(self.client.accepts, [1.0])
@@ -318,7 +314,7 @@ class AcceptanceTests(unittest.TestCase):
 
     def test_polling_intervals_for_phases_and_errors(self):
         for phase, expected in (("Lobby", 1), ("Matchmaking", 0.5), ("FuturePhase", 1),
-                                ("GameStart", 1), ("Reconnect", 1), ("InProgress", 10)):
+                                ("InProgress", 10)):
             with self.subTest(phase=phase):
                 self.setUp()
                 self.client.phase = phase
@@ -328,7 +324,7 @@ class AcceptanceTests(unittest.TestCase):
         for kind in ("auth", "connection", "timeout", "http", "data"):
             with self.subTest(error=kind):
                 self.setUp()
-                self.client.phase_effect = Mock(side_effect=LCUError(kind))
+                self.client.phase_effect = Mock(side_effect=ClientError(kind))
                 with self.assertLogs(module.LOG, level="WARNING"):
                     self.run_for(3)
                 self.assertEqual(self.activation.cancelled.waits, [1, 2])
@@ -339,7 +335,7 @@ class AcceptanceTests(unittest.TestCase):
         def phase():
             reads[0] += 1
             if reads[0] == 1:
-                raise LCUError("auth", 401)
+                raise ClientError("auth", 401)
             return "ReadyCheck"
         self.client.phase_effect = phase
         self.run_for(8)
@@ -348,148 +344,7 @@ class AcceptanceTests(unittest.TestCase):
 
     @staticmethod
     def raise_error(kind):
-        raise LCUError(kind)
-
-
-class ConnectionTests(unittest.TestCase):
-    def setUp(self):
-        self.session = Mock()
-        self.client = LCUClient(session=self.session, lockfiles=[], process_checker=lambda name: True)
-        self.client.credentials = Credentials(12345, "FAKE_SECRET")
-        self.event = threading.Event()
-
-    def response(self, status=200, data="Lobby"):
-        response = Mock(status_code=status)
-        response.json.return_value = data
-        self.session.request.return_value = response
-        return response
-
-    def test_session_configuration_and_request_limits(self):
-        self.response()
-        self.assertEqual(self.client.get_phase(self.event), "Lobby")
-        self.assertFalse(self.session.trust_env)
-        self.assertFalse(self.session.verify)
-        self.session.request.assert_called_once_with(
-            "GET", "https://127.0.0.1:12345/lol-gameflow/v1/gameflow-phase",
-            timeout=HTTP_TIMEOUT, allow_redirects=False,
-        )
-
-    def test_ready_404_is_absence_and_preserves_connection(self):
-        response = self.response(404)
-        self.assertIsNone(self.client.get_ready_check(self.event))
-        self.assertTrue(self.client.connected)
-        response.close.assert_called_once()
-
-    def test_phase_404_is_an_http_error(self):
-        self.response(404)
-        with self.assertRaises(LCUError) as caught:
-            self.client.get_phase(self.event)
-        self.assertEqual(caught.exception.kind, "http")
-        self.assertEqual(caught.exception.status, 404)
-
-    def test_http_errors_are_distinguished(self):
-        for status, kind in ((401, "auth"), (403, "auth"), (500, "http"), (302, "http")):
-            with self.subTest(status=status):
-                self.response(status)
-                with self.assertRaises(LCUError) as caught:
-                    self.client.get_phase(self.event)
-                self.assertEqual(caught.exception.kind, kind)
-
-    def test_transport_errors_are_sanitized(self):
-        for exception, kind in (
-            (requests.Timeout("FAKE_SECRET"), "timeout"),
-            (requests.ConnectionError("FAKE_SECRET"), "connection"),
-            (requests.RequestException("FAKE_SECRET"), "http"),
-        ):
-            with self.subTest(kind=kind):
-                self.session.request.side_effect = exception
-                with self.assertRaises(LCUError) as caught:
-                    self.client.get_phase(self.event)
-                self.assertEqual(caught.exception.kind, kind)
-                self.assertNotIn("FAKE_SECRET", str(caught.exception))
-
-    def test_invalid_json_and_shapes_are_rejected(self):
-        response = self.response()
-        response.json.side_effect = ValueError("FAKE_SECRET")
-        with self.assertRaises(LCUError) as caught:
-            self.client.get_phase(self.event)
-        self.assertEqual(caught.exception.kind, "data")
-        for data in ([], {}, {"state": "InProgress", "playerResponse": "Unknown"},
-                     {"state": "InProgress", "playerResponse": "None", "timer": -1},
-                     {"state": "InProgress", "playerResponse": "None", "timer": float("nan")}):
-            with self.subTest(data=data):
-                self.response(data=data)
-                with self.assertRaises(LCUError):
-                    self.client.get_ready_check(self.event)
-
-    def test_cancelled_request_does_not_touch_network(self):
-        self.event.set()
-        with self.assertRaises(LCUError) as caught:
-            self.client.accept(self.event)
-        self.assertEqual(caught.exception.kind, "cancelled")
-        self.session.request.assert_not_called()
-
-    def test_200_and_204_accept_responses_need_no_json(self):
-        for status in (200, 204):
-            response = self.response(status)
-            self.client.accept(self.event)
-            response.json.assert_not_called()
-
-    def test_invalid_first_candidate_does_not_hide_valid_second(self):
-        self.client._candidates = lambda cancelled: iter([Credentials(1, "OLD"), Credentials(2, "NEW")])
-        self.client.get_phase = Mock(side_effect=[LCUError("auth", 401), "Lobby"])
-        self.assertTrue(self.client.connect(self.event))
-        self.assertEqual(self.client.credentials.port, 2)
-        self.assertEqual(self.session.auth, ("riot", "NEW"))
-        self.assertEqual(self.client.get_phase.call_count, 2)
-
-    def test_all_failed_candidates_clear_credentials(self):
-        self.client._candidates = lambda cancelled: iter([Credentials(1, "OLD")])
-        self.client.get_phase = Mock(side_effect=LCUError("auth", 401))
-        with self.assertRaises(LCUError):
-            self.client.connect(self.event)
-        self.assertFalse(self.client.connected)
-        self.assertIsNone(self.session.auth)
-
-    def test_duplicate_candidates_are_validated_once(self):
-        self.client._candidates = lambda cancelled: iter([Credentials(1, "OLD")] * 3)
-        self.client.get_phase = Mock(side_effect=LCUError("auth", 401))
-        with self.assertRaises(LCUError):
-            self.client.connect(self.event)
-        self.assertEqual(self.client.get_phase.call_count, 1)
-
-    def test_process_detection_does_not_mix_credentials(self):
-        commands = ['"app.exe" --app-port=123 --remoting-auth-token=AAA',
-                    '"app.exe" "--app-port=456" "--remoting-auth-token=BBB"']
-        self.client.process_runner = Mock(return_value=Mock(returncode=0, stdout=json.dumps(commands)))
-        self.assertEqual(list(self.client._process_credentials()), [Credentials(123, "AAA"), Credentials(456, "BBB")])
-        args, kwargs = self.client.process_runner.call_args
-        self.assertIn("Get-CimInstance", args[0][-1])
-        self.assertNotIn("wmic", args[0])
-        self.assertEqual(kwargs["timeout"], 3)
-        self.assertFalse(kwargs.get("shell", False))
-
-    def test_process_errors_do_not_leak_stdout(self):
-        self.client.process_runner = Mock(return_value=Mock(returncode=1, stdout="FAKE_SECRET"))
-        with self.assertRaises(LCUError) as caught:
-            list(self.client._process_credentials())
-        self.assertEqual(str(caught.exception), "discovery")
-
-    def test_lockfile_validation(self):
-        for contents, expected in (
-            ("LeagueClient:1:123:AAA:https", Credentials(123, "AAA")),
-            ("LeagueClient:1:70000:AAA:https", None),
-            ("LeagueClient:1:123:AAA:http", None),
-            ("LeagueClient:1:123::https", None),
-            ("incomplete", None),
-        ):
-            with self.subTest(contents=contents), patch.object(Path, "read_text", return_value=contents):
-                self.assertEqual(LCUClient.read_lockfile("unused"), expected)
-        with patch.object(Path, "read_text", side_effect=PermissionError):
-            self.assertIsNone(LCUClient.read_lockfile("unused"))
-
-    def test_credential_repr_hides_token(self):
-        self.assertNotIn("FAKE_SECRET", repr(self.client.credentials))
+        raise ClientError(kind)
 
 
 class LifecycleTests(unittest.TestCase):
@@ -848,82 +703,11 @@ class EfficiencyAndShutdownTests(unittest.TestCase):
         app._drain_messages()
         app.root.after.assert_not_called()
 
-    def test_absent_process_never_starts_powershell(self):
-        runner = Mock()
-        client = LCUClient(session=Mock(), lockfiles=[], process_runner=runner, process_checker=lambda name: False)
-        self.assertFalse(client.connect(threading.Event()))
-        runner.assert_not_called()
-
-    def test_native_process_failure_keeps_discovery_fallback(self):
-        runner = Mock(return_value=Mock(returncode=0, stdout="null"))
-        checker = Mock(side_effect=OSError)
-        client = LCUClient(session=Mock(), lockfiles=[], process_runner=runner, process_checker=checker)
-        self.assertFalse(client.connect(threading.Event()))
-        runner.assert_called_once()
-
     def test_native_snapshot_finds_current_process(self):
-        from windows_process import process_snapshot, process_running
+        from windows_process import process_snapshot
         snapshot = process_snapshot()
         self.assertIn(os.getpid(), snapshot)
         self.assertEqual(snapshot[os.getpid()][0], os.getppid())
-        self.assertTrue(process_running(snapshot[os.getpid()][1]))
-        self.assertFalse(process_running("nonexistent-tft-test-3bf58b.exe"))
-
-    def test_cancelled_discovery_does_not_spawn_helper(self):
-        client = LCUClient(session=Mock(), lockfiles=[], process_runner=Mock())
-        cancelled = threading.Event()
-        cancelled.set()
-        with self.assertRaises(LCUError):
-            client.connect(cancelled)
-        client.process_runner.assert_not_called()
-        with patch.object(subprocess, "Popen") as spawn:
-            with self.assertRaises(LCUError):
-                client._run_process(["unused"], cancelled=cancelled, timeout=3)
-            spawn.assert_not_called()
-
-    def test_cancel_during_helper_terminates_and_reaps_own_process(self):
-        cancelled, started = threading.Event(), threading.Event()
-        processes, errors = [], []
-        original_popen = subprocess.Popen
-        def spawn(*args, **kwargs):
-            process = original_popen(*args, **kwargs)
-            processes.append(process)
-            started.set()
-            return process
-        def run():
-            try:
-                LCUClient._run_process([sys.executable, "-c", "import time; time.sleep(30)"],
-                                      cancelled=cancelled, timeout=3,
-                                      creationflags=subprocess.CREATE_NO_WINDOW)
-            except LCUError as error:
-                errors.append(error.kind)
-        with patch.object(subprocess, "Popen", side_effect=spawn):
-            thread = threading.Thread(target=run)
-            thread.start()
-            try:
-                self.assertTrue(started.wait(3))
-                cancelled.set()
-                thread.join(2)
-                self.assertFalse(thread.is_alive())
-                self.assertEqual(errors, ["cancelled"])
-                self.assertIsNotNone(processes[0].poll())
-            finally:
-                cancelled.set()
-                thread.join(4)
-
-    def test_helper_timeout_leaves_no_child_process(self):
-        processes = []
-        original_popen = subprocess.Popen
-        def spawn(*args, **kwargs):
-            process = original_popen(*args, **kwargs)
-            processes.append(process)
-            return process
-        with patch.object(subprocess, "Popen", side_effect=spawn):
-            with self.assertRaises(subprocess.TimeoutExpired):
-                LCUClient._run_process([sys.executable, "-c", "import time; time.sleep(30)"],
-                                      cancelled=threading.Event(), timeout=0.15,
-                                      creationflags=subprocess.CREATE_NO_WINDOW)
-        self.assertIsNotNone(processes[0].poll())
 
     def test_mainloop_exception_still_stops_worker(self):
         app = AutoAcceptApp(None, game_wait_factory=lambda: None)
