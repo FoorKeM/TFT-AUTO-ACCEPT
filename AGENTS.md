@@ -2,7 +2,7 @@
 
 - Nombre visible de la ventana, archivo Python y ejecutable: `TFT AUTO-ACCEPT`.
 - El repositorio es público. No introducir nombres personales, rutas de un equipo concreto, datos de cuentas ni credenciales reales en fuentes, fixtures, artefactos o metadatos de commits.
-- Usar una identidad neutra del proyecto y un correo noreply en los commits. Resolver las rutas locales a partir del sistema de cada usuario.
+- Usar el nombre `TFT AUTO-ACCEPT` y el correo noreply propio del dueño (`24626182+FoorKeM@users.noreply.github.com`) en los commits. No usar `noreply@users.noreply.github.com`: GitHub lo asocia a una cuenta ajena llamada `noreply`. No añadir líneas `Co-Authored-By` ni otras coautorías: el usuario no quiere más contribuidores que el dueño. Resolver las rutas locales a partir del sistema de cada usuario.
 - Mantener la aceptación para cualquier cola; no añadir filtros por juego sin una nueva indicación del usuario.
 - Mantener una espera fija de 1 segundo, sin slider ni aleatoriedad.
 - Al pulsar la X, preguntar si se desea salir u ocultar en la bandeja; ocultar conserva el estado activo/desactivado del bot.
