@@ -105,13 +105,28 @@ internal sealed class DirectoryWaitTests : IDisposable
 /// <summary>Proceso propio que termina al cerrar su entrada.</summary>
 internal static class Helper
 {
-    public static Process Start() => Process.Start(new ProcessStartInfo("cmd.exe", "/c set /p x=")
+    public const string Option = "--helper";
+
+    public static Process Start() => Process.Start(new ProcessStartInfo(typeof(Helper).Assembly.Location, Option)
     {
         UseShellExecute = false,
         CreateNoWindow = true,
         RedirectStandardInput = true,
-        RedirectStandardOutput = true,
     })!;
+
+    /// <summary>
+    /// Ignora lo que reciba: con la consola en UTF-8, .NET Framework escribe
+    /// una marca de 3 bytes en la entrada del proceso nada más iniciarlo.
+    /// </summary>
+    public static int WaitForEnd()
+    {
+        using Stream input = Console.OpenStandardInput();
+        var buffer = new byte[64];
+        while (input.Read(buffer, 0, buffer.Length) > 0)
+        {
+        }
+        return 0;
+    }
 
     public static void Stop(Process process)
     {

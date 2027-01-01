@@ -72,6 +72,8 @@ internal static class TestRunner
 {
     private static int Main(string[] arguments)
     {
+        if (arguments.Length == 1 && arguments[0] == Helper.Option)
+            return Helper.WaitForEnd();
         Console.OutputEncoding = new System.Text.UTF8Encoding(false);
         if (arguments.Length == 2 && arguments[0] == "--smoke")
             return SmokeExe.Run(arguments[1]);
@@ -110,20 +112,25 @@ internal static class TestRunner
     {
         Logs.Clear();
         object? instance = null;
+        Exception? failure = null;
         try
         {
             instance = Activator.CreateInstance(method.DeclaringType!);
             method.Invoke(instance, null);
-            return null;
         }
         catch (TargetInvocationException error)
         {
-            return error.InnerException;
+            failure = error.InnerException;
         }
-        finally
+        try
         {
             (instance as IDisposable)?.Dispose();
         }
+        catch (Exception error)
+        {
+            failure ??= error;
+        }
+        return failure;
     }
 }
 
