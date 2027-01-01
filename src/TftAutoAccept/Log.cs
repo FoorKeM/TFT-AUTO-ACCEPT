@@ -29,6 +29,8 @@ internal static class Log
         path = file;
     }
 
+    public static void Close() => path = null;
+
     public static void Info(string message) => Write("INFO", message);
 
     public static void Warning(string message) => Write("WARNING", message);

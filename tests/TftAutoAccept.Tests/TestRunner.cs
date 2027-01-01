@@ -72,6 +72,7 @@ internal static class TestRunner
 {
     private static int Main(string[] arguments)
     {
+        Console.OutputEncoding = new System.Text.UTF8Encoding(false);
         if (arguments.Length == 2 && arguments[0] == "--smoke")
             return SmokeExe.Run(arguments[1]);
         // "--part 2/4" ejecuta una parte; build.ps1 lanza todas a la vez.
