@@ -42,6 +42,18 @@ Solo cuando el GET del jugador devuelve `PARTY_NOT_FOUND`, la aplicación hace l
 
 **Pausa.** En la primera prueba del día el EXE quedó en pausa tras volver a la sala y no anotó ningún error; Salir lo liberó correctamente. No se reprodujo: los avisos de Windows llegaron con cada escritura del registro en pruebas posteriores. Se añadió una relectura local cada 15 s mientras no llegan avisos, que anota cuándo detecta el fin de la partida sin aviso. La conexión real de solo lectura con TFT ya abierto quedó lista con esta validación; no se buscó ni aceptó ninguna partida en esa comprobación.
 
+## TFT 19.2 (1 de enero de 2027)
+
+El juego dejó de escribir en su registro las líneas `Query Start`, de donde la aplicación obtenía el servidor y la cuenta. Sin ellas la v1.0.18 no puede completar la conexión.
+
+Riot Client conoce el servidor de la región de la cuenta y lo ofrece en su API local:
+
+```text
+GET /client-config/v2/config/lol.client_settings.league_edge.url
+```
+
+La respuesta se acepta solo si es una dirección HTTPS del dominio de Riot esperado. La cuenta sale de la autorización de Riot Client y se compara con la que el juego anota al recibir el estado de su sala. Los avisos del lobby y la confirmación por RMS no cambiaron.
+
 ## Contrato de confirmación
 
 La ruta observada en el cliente y comprobada en las pruebas reales es:
@@ -71,7 +83,9 @@ El usuario autorizó aceptar prácticas de Tictoco, cola 1220, para validar la i
 - Una prueba con la autorización específica recuperada desde Riot Client envió la aceptación, obtuvo 200 y comprobó el inicio de la práctica. Esta prueba acredita el camino RSO sin depender del funnel SDK.
 - Las pruebas automatizadas utilizan respuestas simuladas para los POST y procesos/archivos auxiliares propios para las esperas nativas.
 
-**Ejecutable actualizado validado:** se abrió con TFT ya iniciado, conectó sin cache del SDK ni reiniciar el cliente, aceptó automáticamente una práctica con un único envío y entró en pausa al comenzar. Salir terminó sus dos procesos y conservó abierto el mismo proceso de TFT. Las pruebas automatizadas, incluidas las de privacidad, también aprobaron.
+**Versión en C#:** el 1 de enero de 2027 aceptó dos prácticas 1220 con TFT ya iniciado, un envío en cada una y confirmación del servidor. Se pausó y reanudó en ambas.
+
+**Última versión en Python:** se abrió con TFT ya iniciado, conectó sin cache del SDK ni reiniciar el cliente, aceptó automáticamente una práctica con un único envío y entró en pausa al comenzar. Salir terminó sus dos procesos y conservó abierto el mismo proceso de TFT. Las pruebas automatizadas, incluidas las de privacidad, también aprobaron.
 
 ## Vías retiradas
 

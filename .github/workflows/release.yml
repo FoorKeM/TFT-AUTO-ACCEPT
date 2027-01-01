@@ -16,8 +16,8 @@ jobs:
     permissions:
       contents: write
     env:
-      PYTHONUTF8: '1'
-      PIP_DISABLE_PIP_VERSION_CHECK: '1'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
     defaults:
       run:
         shell: pwsh
@@ -26,36 +26,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Preparar Python
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: '3.12'
-
-      - name: Instalar las dependencias verificadas
-        run: |
-          python -m venv .venv
-          if ($LASTEXITCODE -ne 0) { throw 'No se pudo crear .venv' }
-          & .\.venv\Scripts\python.exe -m pip install -r requirements-lock.txt
-          if ($LASTEXITCODE -ne 0) { throw 'No se pudieron instalar las dependencias' }
-
-      # El cargador precompilado de PyInstaller es el mismo que usa mucho
-      # malware y los antivirus lo marcan. Se compila uno propio con MSVC.
-      - name: Compilar el cargador de PyInstaller
-        env:
-          PYINSTALLER_COMPILE_BOOTLOADER: '1'
-        run: |
-          $python = '.\.venv\Scripts\python.exe'
-          function Get-Bootloader {
-            $package = & $python -c 'import os, PyInstaller; print(os.path.dirname(PyInstaller.__file__))'
-            (Get-FileHash -LiteralPath (Join-Path $package 'bootloader\Windows-64bit-intel\runw.exe')).Hash
-          }
-          $before = Get-Bootloader
-          $version = (Select-String -LiteralPath requirements-lock.txt -Pattern '^pyinstaller==(.+)$').Matches[0].Groups[1].Value
-          & $python -m pip install --force-reinstall --no-deps --no-binary pyinstaller "pyinstaller==$version"
-          if ($LASTEXITCODE -ne 0) { throw 'No se pudo compilar PyInstaller' }
-          $after = Get-Bootloader
-          if ($before -eq $after) { throw 'Se sigue usando el cargador precompilado' }
 
       - name: Calcular la versión
         run: |

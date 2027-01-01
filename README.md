@@ -6,10 +6,12 @@ El código es público. El ejecutable se distribuye en la sección **Releases** 
 
 ## Uso
 
-1. Descarga `TFT-AUTO-ACCEPT.zip` y extrae `TFT AUTO-ACCEPT.exe`. No requiere instalar Python. GitHub normaliza el EXE directo como `TFT.AUTO-ACCEPT.exe`.
+1. Descarga `TFT-AUTO-ACCEPT.zip` y extrae `TFT AUTO-ACCEPT.exe`. No hay que instalar nada: usa .NET Framework 4.8, incluido en Windows 11 y en Windows 10 desde la versión 1903. GitHub normaliza el EXE directo como `TFT.AUTO-ACCEPT.exe`.
 2. Abre el autoaceptador y pulsa **Activar**. Puedes hacerlo antes o después de abrir TFT, con tu sesión de Riot iniciada.
 3. Inicia la búsqueda desde TFT. Ante una confirmación pendiente, espera **1 segundo**, la vuelve a comprobar y envía la aceptación interna. Puedes dejarlo en la bandeja; TFT no necesita estar en primer plano.
 4. **Desactivar** cancela las esperas. La X pregunta **Ocultar en bandeja**, **Salir** o **Cancelar**. Ocultar conserva el estado. La bandeja ofrece Activar/Desactivar, Mostrar y Salir, con tick verde o X roja.
+
+Si cierras TFT, el programa se cierra unos 10 segundos después, salvo que TFT vuelva a abrirse, por ejemplo al actualizarse. Solo ocurre si antes lo vio abierto: puedes abrir el programa primero. Abrirlo dos veces muestra la ventana que ya existe.
 
 La ventana mide 260 × 160 y comienza desactivada. La aplicación no inicia búsquedas ni reinicia el juego durante su uso normal.
 
@@ -17,11 +19,13 @@ La ventana mide 260 × 160 y comienza desactivada. La aplicación no inicia bús
 
 La aplicación lee el puerto y la clave de la API local de Riot Client en su archivo `lockfile` (`%LOCALAPPDATA%\Riot Games\Riot Client\Config`), sin abrir PowerShell ni leer otros procesos, y consulta la autorización específica de `teamfighttactics-client`. Si falta, solicita una autorización OAuth independiente para la sesión ya iniciada, con `keepAlive: false`. No pide tu contraseña ni crea otra sesión de juego; conserva la autenticación global de Riot Client.
 
+El servidor de TFT de la cuenta también lo indica Riot Client. Hasta la v1.0.18 se leía del registro del juego, pero TFT 19.2 dejó de escribirlo.
+
 Antes de aceptar, consulta el jugador propio y comprueba su membresía TFT. La API puede mostrar una party de LoL en `currentParty` y, al mismo tiempo, la membresía correcta de TFT en `parties[]`; se valida esta última sin confundir ambos productos.
 
 Con el cliente de TFT actualizado en diciembre de 2026 (lanzador `TFTClient.exe`), esa consulta puede responder `PARTY_NOT_FOUND` aunque el juego tenga su party TFT activa. En ese caso se usa la membresía propia que el juego recibe del servicio de parties y anota en su registro (PUUID propio, `partyId` y `partyProduct: tft`). Después se comprueba con el mismo token que esa party existe y es accesible. Si falta o no coincide, no se acepta. Mientras la conexión siga abierta, las siguientes aceptaciones van directamente a esa comprobación y se ahorran la consulta que ya se sabe que falla.
 
-Los tokens permanecen en RAM. Las conexiones usan el cliente HTTPS de la biblioteca estándar de Python (`http_client.py`). Las remotas verifican TLS con los certificados de Windows y no usan proxies, redirecciones ni reintentos automáticos; cada respuesta se limita a 1 MB. La conexión local se limita a 127.0.0.1. El programa final prescinde del proxy SDK del juego, de la preparación YAML, de WAMP y de la cache de funnel.
+Los tokens permanecen en RAM. Las conexiones usan el cliente HTTPS de .NET Framework (`HttpsSession.cs`), sin paquetes externos. Las remotas verifican TLS con los certificados de Windows y no usan proxies, redirecciones ni reintentos automáticos; cada respuesta se limita a 1 MB. La conexión local se limita a 127.0.0.1. El programa final prescinde del proxy SDK del juego, de la preparación YAML, de WAMP y de la cache de funnel.
 
 ## Privacidad
 
@@ -31,7 +35,7 @@ No hay telemetría, actualizaciones automáticas ni envíos a servidores del pro
 
 Las credenciales no se guardan en archivos propios. El registro local contiene fechas, estados y tipos de error, con rotación; no guarda tokens ni identificadores de cuenta y no se envía. Los diagnósticos omiten el texto arbitrario de las excepciones para evitar copiar datos sensibles.
 
-Descarga el ejecutable de los releases de este repositorio y comprueba las sumas SHA256 publicadas. El EXE no está firmado. Para reducir los falsos positivos de los antivirus, el release usa un cargador de PyInstaller compilado desde su código fuente, datos de versión, icono propio y no usa UPX. Si Windows Defender aun así lo bloquea, puedes permitirlo desde **Historial de protección** después de comprobar la suma SHA256. El código fuente y los tests permiten revisar el comportamiento; la revisión no constituye una garantía absoluta frente a cualquier vulnerabilidad.
+Descarga el ejecutable de los releases de este repositorio y comprueba las sumas SHA256 publicadas. El EXE no está firmado. Es un solo archivo de unos 100 KB que no extrae otros ni inicia más procesos, lo que reduce los falsos positivos de los antivirus. Si Windows Defender aun así lo bloquea, puedes permitirlo desde **Historial de protección** después de comprobar la suma SHA256. El código fuente y los tests permiten revisar el comportamiento; la revisión no constituye una garantía absoluta frente a cualquier vulnerabilidad.
 
 ## Confirmaciones y errores
 
@@ -49,9 +53,9 @@ Si la petición agota el tiempo antes de enviarse la aceptación, se vuelve a co
 
 Desactivado no consulta al cliente. En cola revisa el registro local cada medio segundo; en la sala, cada segundo. Durante la partida cierra sus conexiones y espera cambios del registro o cierre del proceso mediante notificaciones nativas cancelables. Si no llega ningún aviso en 15 segundos, relee localmente el final del registro, sin consultas de red; si así detecta el fin de la partida, lo anota en su registro. Al volver al lobby reanuda solo si sigue vigente la misma activación.
 
-Cuando falta el cliente, una espera de archivo permite detectar su arranque. Los textos e iconos solo se actualizan al cambiar. No se promete consumo nulo.
+Cuando falta el cliente, una espera de archivo permite detectar su arranque. El cierre de TFT también llega como aviso nativo de Windows. Los textos e iconos solo se actualizan al cambiar. No se promete consumo nulo.
 
-Salir cancela las esperas, cierra HTTP y libera los handles y procesos propios. Se conserva un límite de cinco segundos si un hilo no responde. Una petición ya iniciada puede terminar; no habilita nuevas aceptaciones ni sobrescribe «Desactivado». El programa no termina TFT.
+Salir cancela las esperas, cierra HTTP y libera los handles propios. Al cerrar la sesión de Windows sale sin preguntar. Se conserva un límite de cinco segundos si un hilo no responde. Una petición ya iniciada puede terminar; no habilita nuevas aceptaciones ni sobrescribe «Desactivado». El programa no termina TFT.
 
 Los registros propios están en `%LOCALAPPDATA%\TFT AUTO-ACCEPT\logs\TFT AUTO-ACCEPT.log`, con 1 MB por archivo y dos copias. No contienen tokens, encabezados de autorización ni respuestas completas del cliente.
 
@@ -61,27 +65,36 @@ Las pruebas automatizadas cubren autenticación, HTTP, membresías, cancelación
 
 Con autorización del usuario se realizaron pruebas reales en la práctica de Tictoco, cola 1220:
 
-- El trabajador completo anterior, con token GAPS, envió un único POST a los 1,548 segundos, detectó el comienzo de la partida, entró en pausa nativa y cerró correctamente.
-- La autorización RSO específica obtenida desde Riot Client permitió aceptar mediante API: POST 200 y comienzo de partida comprobado. Esta prueba confirma la vía de autenticación que usa la nueva implementación.
+- **Versión actual en C#, enero de 2027, TFT 19.2:** con TFT ya abierto aceptó dos prácticas, con un solo envío en cada una y confirmación del servidor en medio segundo. Entró en pausa durante las partidas y se reanudó sola en ambas.
+- Las versiones anteriores en Python validaron la autorización de Riot Client y el mismo contrato de aceptación.
 
-**Ejecutable actualizado validado:** se abrió con TFT ya iniciado, conectó sin cache del SDK ni reiniciar el cliente, aceptó automáticamente una práctica con un único envío y entró en pausa al comenzar. Salir terminó sus dos procesos y conservó abierto el mismo proceso de TFT. Las pruebas automatizadas también aprobaron, incluidas las de privacidad de los diagnósticos.
+Sin comprobar todavía: escalado de pantalla al 125 % o 150 % y variedad de equipos.
 
 Detalles: [NEW_CLIENT.md](NEW_CLIENT.md). Consumo y verificación: [PERFORMANCE.md](PERFORMANCE.md). Auditoría: [AUDIT.md](AUDIT.md).
 
 ## Desarrollo
 
-Windows 10/11 x64 y Python 3.12 con Tkinter:
+C# 10 para .NET Framework 4.8 y WinForms, sin paquetes externos en el programa ni en las pruebas. Requiere Windows 10/11 x64 y el SDK de .NET (probado con el 10); compila con las bibliotecas que trae Windows.
 
 ```powershell
-py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements-lock.txt
-.\.venv\Scripts\python.exe "TFT AUTO-ACCEPT.py"
-.\.venv\Scripts\python.exe -B -m unittest discover -s tests -v
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-Las dependencias de ejecución están en `requirements.txt` (solo pystray y Pillow); las de empaquetado, en `requirements-lock.txt`. Se retiraron PyYAML y websocket-client al eliminar la dependencia del proxy SDK, y requests al pasar a la biblioteca estándar. El spec excluye los módulos que el programa no usa y las zonas horarias de Tcl.
+`build.ps1` compila, ejecuta las pruebas, comprueba el EXE final y guarda una copia del ejecutable anterior antes de sustituirlo en `dist`. Las comprobaciones del EXE usan escritorios de Windows propios que nunca se muestran: ventana, bandeja, instancia única, consumo, salida y ausencia de procesos residuales.
 
-`build.ps1` construye en una carpeta temporal, ejecuta los diagnósticos del EXE, comprueba la terminación de sus dos procesos y guarda una copia del ejecutable anterior antes de sustituirlo. Los diagnósticos gráficos usan un escritorio aislado.
+Para ejecutar solo algunas pruebas después de compilar, indica parte de su nombre:
 
-Cada publicación en `main` genera un release nuevo con EXE, ZIP y SHA256, conservando los anteriores. El workflow recompila el cargador de PyInstaller con MSVC (`PYINSTALLER_COMPILE_BOOTLOADER=1`) y falla si sigue el precompilado. Una compilación local sin compilador de C usa el cargador precompilado. Los entornos, registros y herramientas de investigación quedan excluidos del repositorio.
+```powershell
+.\.build-tmp\bin\TftAutoAccept.Tests\Release\net48\TftAutoAccept.Tests.exe GamePause
+```
+
+| Archivo de `src/TftAutoAccept` | Contenido |
+| --- | --- |
+| `AcceptEngine.cs` | Trabajador: espera, aceptación única, pausa y reconexión |
+| `StandaloneTftClient.cs`, `TftBackendClient.cs` | Conexión con TFT y envío de la aceptación |
+| `RiotClientAuth.cs`, `HttpsSession.cs`, `Json.cs` | Riot Client local, HTTPS y JSON |
+| `TftLog.cs`, `DirectoryWait.cs`, `GameExit.cs`, `Native.cs` | Registro del juego y avisos de Windows |
+| `MainForm.cs`, `CloseDialog.cs`, `StatusIcons.cs`, `SingleInstance.cs` | Ventana, bandeja e instancia única |
+| `Diagnostics.cs` | Comprobaciones del EXE final |
+
+Cada publicación en `main` genera un release nuevo con EXE, ZIP y SHA256, conservando los anteriores. La última versión en Python es la v1.0.18.

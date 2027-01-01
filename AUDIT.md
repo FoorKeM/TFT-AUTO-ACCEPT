@@ -2,7 +2,7 @@
 
 ## Alcance
 
-Se revisaron las fuentes, dependencias declaradas, pruebas, configuración de empaquetado y contenido descompuesto del EXE. Se contrastaron constantes y archivos con identificadores y credenciales del equipo de prueba únicamente en memoria, sin guardarlos en el informe.
+Se revisaron las fuentes, pruebas, configuración de compilación y contenido del EXE. El programa no tiene dependencias externas. Se contrastaron constantes y archivos con identificadores y credenciales del equipo de prueba únicamente en memoria, sin guardarlos en el informe.
 
 ## Resultados
 
@@ -11,15 +11,15 @@ Se revisaron las fuentes, dependencias declaradas, pruebas, configuración de em
 - Las peticiones locales usan la API de Riot Client en 127.0.0.1. Las remotas verifican TLS y se limitan al dominio de Riot validado por el código; no siguen redirecciones ni proxies del entorno.
 - Las credenciales se obtienen de la sesión local de cada equipo y permanecen en memoria. La autorización específica de TFT se valida contra la cuenta del cliente y su membresía de partida.
 - Los informes y registros propios excluyen tokens, encabezados de autorización y respuestas completas. Los errores inesperados conservan únicamente su tipo.
-- Las pruebas usan identidades y tokens ficticios. Dos pruebas de flujo de datos comprueban que los diagnósticos no persistan el texto sensible de una excepción.
-- Los callbacks, estructuras nativas y exportaciones compatibles se conservaron después de revisar sus usos indirectos. Se retiró el adaptador SDK sustituido por la autorización de Riot Client.
+- Las pruebas usan identidades y tokens ficticios. Las pruebas comprueban que los diagnósticos no incluyan datos de la cuenta y que ni el código ni el EXE contengan credenciales, rutas personales o el nombre del equipo donde se compila.
+- Se retiró el adaptador SDK sustituido por la autorización de Riot Client.
 - Los comentarios y nombres propios del código no contienen emojis ni adornos pictográficos.
 
 ## Validación funcional
 
 Se probó el EXE con TFT ya abierto: una aceptación interna en una práctica, el mismo proceso del cliente, pausa durante la partida y cierre completo de los procesos propios. La suite automatizada comprueba también cancelación, desactivación, respuestas manuales, deduplicación y recuperación de errores.
 
-El examen del ejecutable incluyó archivos internos, objetos de código, constantes, nombres de archivo y bibliotecas. Los certificados empaquetados son públicos; no incluyen claves privadas. Las licencias y referencias públicas de las dependencias se conservan.
+El EXE no incluye bibliotecas de terceros ni certificados: usa los que trae Windows.
 
 ## Publicación
 
