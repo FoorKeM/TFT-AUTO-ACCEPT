@@ -56,7 +56,7 @@ Cada fase termina con sus pruebas aprobadas.
 
 ## Estado (1 de enero de 2027)
 
-Fases 1 a 4 terminadas. De la 5 falta la conexión completa de solo lectura con TFT abierto en la sala. Las fases 6 y 7 están pendientes.
+Fases 1 a 5 terminadas. De la 6 faltan la salida con TFT abierto y otro PC. La 7 está pendiente.
 
 | | Python 1.0.18 | C# |
 | --- | --- | --- |
@@ -68,9 +68,9 @@ Fases 1 a 4 terminadas. De la 5 falta la conexión completa de solo lectura con 
 
 Las cifras de Python son de diciembre de 2026 en el mismo equipo. Las de C# usan un cliente simulado.
 
-- 144 pruebas y 13 comprobaciones del EXE: `build-csharp.ps1`.
-- Con la sesión real, solo lectura: detectó una partida en curso sin conectar con Riot y leyó la autorización de TFT de Riot Client.
-- No se ha enviado ninguna aceptación real con esta versión.
+- 142 pruebas y 13 comprobaciones del EXE: `build-csharp.ps1`.
+- **Cambio de TFT 19.2:** el juego dejó de escribir en su registro el servidor de la cuenta. Ahora se pide a la API local de Riot Client (`/client-config/v2/config/lol.client_settings.league_edge.url`). La v1.0.18 de Python lee la línea que ya no existe.
+- **Prueba real, práctica de Tictoco (cola 1220), con TFT ya abierto:** un solo envío a los 2,0 s de aparecer el aviso, confirmación del servidor 0,5 s después, pausa al empezar la partida, reanudación 0,2 s después de terminar y nueva conexión con el servidor.
 - Sin comprobar: escalado de pantalla al 125 % o 150 % y otro PC.
 
 ## Criterios para sustituir la versión Python
