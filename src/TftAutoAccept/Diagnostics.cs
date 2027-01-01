@@ -21,6 +21,7 @@ namespace TftAutoAccept;
 ///   --check-runtime informe.json caso
 ///   --check-connection informe.json
 ///   --check-hang informe.json
+///   --check-game-exit informe.json pid [hide]
 /// </summary>
 internal static class Diagnostics
 {
@@ -48,6 +49,8 @@ internal static class Diagnostics
                 case "--check-connection":
                     CheckConnection(report, StandaloneTftClient.ReadOnly(), 5);
                     break;
+                case "--check-game-exit" when arguments.Length >= 3:
+                    return CheckGameExit(int.Parse(arguments[2], CultureInfo.InvariantCulture), arguments.Length > 3);
                 case "--check-hang":
                     return CheckHang();
                 default:
@@ -285,6 +288,27 @@ internal static class Diagnostics
         form.Exit();
         Require(engine.Join(TimeSpan.FromSeconds(5)), "Trabajador residual");
         report["ok"] = true;
+    }
+
+    /// <summary>El programa completo, con un proceso de prueba en lugar de TFT. Termina al cerrarse ese proceso.</summary>
+    private static int CheckGameExit(int id, bool hide)
+    {
+        bool Alive()
+        {
+            bool found = false;
+            Native.VisitProcesses((process, _, _) => !(found |= process == id));
+            return found;
+        }
+        var client = new ProbeClient(Phase.Matchmaking, null, "");
+        return Program.Run(new AcceptEngine(() => client), () => Alive() ? id : null, TimeSpan.FromSeconds(1), form =>
+        {
+            if (hide)
+                form.Post(() =>
+                {
+                    form.SetActive(true);
+                    form.HideToTray();
+                });
+        });
     }
 
     /// <summary>Un trabajador que no responde no puede impedir la salida.</summary>

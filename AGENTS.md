@@ -6,6 +6,7 @@
 - Mantener la aceptación para cualquier cola; no añadir filtros por juego sin una nueva indicación del usuario.
 - Mantener una espera fija de 1 segundo, sin slider ni aleatoriedad.
 - Al pulsar la X, preguntar si se desea salir u ocultar en la bandeja; ocultar conserva el estado activo/desactivado del bot.
+- El usuario pidió el 1 de enero de 2027 que el programa se cierre al cerrarse TFT (versión C#). Solo si antes lo vio abierto, con aviso nativo del proceso y 10 segundos de margen por si TFT se reinicia; también desactivado o en la bandeja.
 - Conservar la ventana compacta. En la bandeja, ofrecer Activar/Desactivar según el estado, Mostrar y Salir; tick verde al activar y X roja al desactivar.
 - Preservar el reposo sin consultas de red y verificar que Salir termine los hilos, los helpers propios y ambos procesos del EXE; no terminar el cliente del juego.
 - Durante la partida, suspender las consultas mediante una espera nativa cancelable. Reanudar al terminar solo si la misma activación sigue vigente; respetar desactivación manual y salida. No sondear mientras esa espera está activa.

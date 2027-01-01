@@ -34,6 +34,8 @@ internal static class SmokeExe
             ("error interno sin bandeja", () => Check(plain, executable, folder, "error-plain", "--check-error")),
             ("error interno con bandeja", () => Check(full, executable, folder, "error-full", "--check-error")),
             ("uso completo e instancia única", () => WholeSession(full, executable, folder)),
+            ("cierre con TFT, desactivado", () => GameExit(full, executable, folder, "")),
+            ("cierre con TFT, activado en la bandeja", () => GameExit(full, executable, folder, "hide")),
             ("trabajador sin respuesta", () => Hang(plain, executable, folder)),
         };
         foreach (string name in Diagnostics.RuntimeCases)
@@ -70,6 +72,25 @@ internal static class SmokeExe
             Console.WriteLine(name + " " + string.Join(" ", contents.Split('\n').Select(line => line.Trim())));
         Assert.Equal(0, code, contents);
         AssertNoChildren(process);
+    }
+
+    /// <summary>Con el juego abierto sigue en marcha; al cerrarse el juego, sale solo.</summary>
+    private static void GameExit(HiddenDesktop desktop, string executable, string folder, string option)
+    {
+        using System.Diagnostics.Process game = Helper.Start();
+        try
+        {
+            using DesktopProcess process = desktop.Start(executable,
+                $"--check-game-exit \"{Path.Combine(folder, "game-exit.json")}\" {game.Id} {option}".Trim());
+            Assert.Equal(null, process.Wait(4), "Salió con el juego abierto");
+            Helper.Stop(game);
+            Assert.Equal(0, process.Wait(10), "No salió al cerrarse el juego");
+            AssertNoChildren(process);
+        }
+        finally
+        {
+            Helper.Stop(game);
+        }
     }
 
     /// <summary>Debe terminar por sí solo, con código 1, al vencer el plazo de cinco segundos.</summary>

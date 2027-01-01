@@ -273,3 +273,76 @@ internal sealed class WholeWorkerTests : IDisposable
         Assert.True(waits[0].Closed);
     }
 }
+
+internal sealed class GameExitTests
+{
+    private static readonly TimeSpan Margin = TimeSpan.FromMilliseconds(300);
+
+    private int? current;
+    private int closed;
+
+    private GameExit Create() => new(() => current, Margin, () => Interlocked.Increment(ref closed));
+
+    [Test]
+    public void NeverClosesIfTheGameWasNotSeen()
+    {
+        using GameExit exit = Create();
+        exit.Watch();
+        Thread.Sleep(600);
+        Assert.Equal(0, closed);
+    }
+
+    [Test]
+    public void GameOpenedLaterIsWatchedAndClosesOnce()
+    {
+        using GameExit exit = Create();
+        exit.Watch();
+        using Process game = Helper.Start();
+        current = game.Id;
+        exit.Watch();
+        exit.Watch();
+        Thread.Sleep(400);
+        Assert.Equal(0, closed);
+        current = null;
+        Helper.Stop(game);
+        exit.Watch();
+        Assert.Eventually(() => closed == 1, "No avisó del cierre");
+        exit.Watch();
+        Thread.Sleep(500);
+        Assert.Equal(1, closed);
+    }
+
+    [Test]
+    public void RestartedGameKeepsTheProgramOpenUntilItCloses()
+    {
+        using GameExit exit = Create();
+        using Process first = Helper.Start();
+        using Process second = Helper.Start();
+        current = first.Id;
+        exit.Watch();
+        current = second.Id;
+        Helper.Stop(first);
+        Thread.Sleep(900);
+        Assert.Equal(0, closed);
+        current = null;
+        Helper.Stop(second);
+        Assert.Eventually(() => closed == 1, "No vigiló el juego reiniciado");
+    }
+
+    [Test]
+    public void UnreadableProcessOrDisposalNeverCloses()
+    {
+        using (GameExit exit = Create())
+        {
+            current = -4;
+            exit.Watch();
+            using Process game = Helper.Start();
+            current = game.Id;
+            exit.Watch();
+            current = null;
+            Helper.Stop(game);
+        }
+        Thread.Sleep(600);
+        Assert.Equal(0, closed);
+    }
+}

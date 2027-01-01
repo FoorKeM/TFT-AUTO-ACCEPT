@@ -22,6 +22,7 @@ Un solo EXE pequeño para Windows 10/11 x64, sin instalar nada, sin extraer arch
 - **Sin sondeo de la interfaz:** el trabajador avisa a la ventana solo cuando hay un cambio.
 - **Bandeja sin hilo propio:** el icono vive en el hilo de la ventana y vuelve a aparecer si se reinicia el Explorador.
 - **Cierre de sesión de Windows:** el programa sale sin preguntar.
+- **Cierre con TFT:** si TFT se cierra, el programa sale solo tras 10 segundos, salvo que TFT vuelva a abrirse. Usa un aviso nativo, sin sondeo.
 - **Escalado de pantalla:** texto nítido al 125 % o 150 %.
 
 ## Equivalencias
@@ -68,7 +69,7 @@ Fases 1 a 5 terminadas. De la 6 faltan la salida con TFT abierto y otro PC. La 7
 
 Las cifras de Python son de diciembre de 2026 en el mismo equipo. Las de C# usan un cliente simulado.
 
-- 142 pruebas y 13 comprobaciones del EXE: `build-csharp.ps1`.
+- 146 pruebas y 15 comprobaciones del EXE: `build-csharp.ps1`.
 - **Cambio de TFT 19.2:** el juego dejó de escribir en su registro el servidor de la cuenta. Ahora se pide a la API local de Riot Client (`/client-config/v2/config/lol.client_settings.league_edge.url`). La v1.0.18 de Python lee la línea que ya no existe.
 - **Prueba real, práctica de Tictoco (cola 1220), con TFT ya abierto:** un solo envío a los 2,0 s de aparecer el aviso, confirmación del servidor 0,5 s después, pausa al empezar la partida, reanudación 0,2 s después de terminar y nueva conexión con el servidor.
 - Sin comprobar: escalado de pantalla al 125 % o 150 % y otro PC.

@@ -30,12 +30,24 @@ internal static class Program
         {
             logging = false;
         }
-        var engine = new AcceptEngine();
-        using (var form = new MainForm(engine))
+        return Run(new AcceptEngine(), () => Native.FindProcess(StandaloneTftClient.Executable), GameExit.RestartMargin, form =>
         {
             if (!logging)
                 form.Display("Desactivado. No se pudo abrir el registro local.", Tone.Warning);
             instance.Listen(() => form.Post(form.ShowWindow));
+        });
+    }
+
+    /// <summary>Muestra la ventana y atiende hasta Salir o hasta que TFT se cierre.</summary>
+    internal static int Run(AcceptEngine engine, Func<int?> findGame, TimeSpan restartMargin, Action<MainForm> prepare)
+    {
+        using (var form = new MainForm(engine))
+        using (var game = new GameExit(findGame, restartMargin, () => form.Post(form.Exit)))
+        {
+            prepare(form);
+            // Cada cambio de estado permite detectar un TFT abierto más tarde.
+            engine.StatusChanged += _ => game.Watch();
+            game.Watch();
             engine.Start();
             try
             {
