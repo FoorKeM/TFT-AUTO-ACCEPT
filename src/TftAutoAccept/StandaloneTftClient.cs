@@ -1,106 +1,7 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
-using System.Text.RegularExpressions;
 
 namespace TftAutoAccept;
-
-/// <summary>Servidor y cuenta que usa el juego, según su propio registro.</summary>
-internal sealed class ConnectionInfo
-{
-    public ConnectionInfo(string host, string subject)
-    {
-        Host = host;
-        Subject = subject;
-    }
-
-    public string Host { get; }
-
-    public string Subject { get; }
-}
-
-/// <summary>Busca en el registro del juego el servidor y la cuenta de la sesión.</summary>
-internal class ConnectionInfoReader
-{
-    // Acota cada lectura, no la posición total: un arranque muy detallado
-    // puede escribir los datos útiles después de 2 MiB.
-    public const int MaxBytesPerRead = 2 * 1024 * 1024;
-
-    private const string Prefix = @"\A\[[0-9.:-]+\]\[\s*[0-9]+\]RGIOPHttp: UTFTPartiesService::";
-
-    private static readonly Regex Player = new(
-        Prefix + @"SetPlayer: Query Start\s*\|\s*PUT https://(?<host>" + Identity.HostPattern
-        + ")/parties-ledge/v1/players/(?<subject>" + Identity.UuidPattern + @")(?=\s|\||\z)",
-        RegexOptions.CultureInvariant);
-
-    private static readonly Regex Party = new(
-        Prefix + @"[A-Za-z]+: Query Start\s*\|\s*(?:GET|PUT|POST) https://(?<host>" + Identity.HostPattern
-        + ")/parties-ledge/v1/parties/" + Identity.UuidPattern + @"(?=/|\s|\||\z)",
-        RegexOptions.CultureInvariant);
-
-    private static readonly byte[] Marker = System.Text.Encoding.ASCII.GetBytes("UTFTPartiesService::");
-
-    private readonly string path;
-    private readonly LineSplitter lines = new();
-    private readonly HashSet<string> hosts = new();
-    private (uint, ulong)? identity;
-    private ConnectionInfo? player;
-    private ConnectionInfo? found;
-
-    public ConnectionInfoReader(string path) => this.path = path;
-
-    public long Offset { get; private set; }
-
-    public virtual void Reset()
-    {
-        found = null;
-        identity = null;
-    }
-
-    /// <summary>Datos encontrados, o null si el juego todavía no los escribió.</summary>
-    public virtual ConnectionInfo? Read()
-    {
-        if (found != null)
-            return found;
-        using FileStream stream = TftLog.OpenShared(path);
-        (uint, ulong) current = Native.FileIdentity(stream.SafeFileHandle);
-        if (identity != current || stream.Length < Offset)
-        {
-            identity = current;
-            Offset = 0;
-            player = null;
-            hosts.Clear();
-            lines.Clear();
-        }
-        stream.Seek(Offset, SeekOrigin.Begin);
-        var block = new byte[65536];
-        int count;
-        for (int total = 0; total < MaxBytesPerRead; total += count)
-        {
-            count = stream.Read(block, 0, block.Length);
-            if (count == 0)
-                break;
-            Offset += count;
-            lines.Feed(block, count, Consume);
-        }
-        if (player != null && hosts.Contains(player.Host))
-            found = player;
-        return found;
-    }
-
-    private void Consume(byte[] buffer, int start, int length)
-    {
-        if (!LineSplitter.Contains(buffer, start, length, Marker))
-            return;
-        string line = LineSplitter.Decode(buffer, start, length);
-        Match own = Player.Match(line);
-        if (own.Success)
-            player = new ConnectionInfo(own.Groups["host"].Value, own.Groups["subject"].Value.ToLowerInvariant());
-        Match party = Party.Match(line);
-        if (party.Success)
-            hosts.Add(party.Groups["host"].Value);
-    }
-}
 
 /// <summary>Cliente de TFT: registro incremental y autorización del Riot Client.</summary>
 internal sealed class StandaloneTftClient : IGameClient
@@ -111,7 +12,6 @@ internal sealed class StandaloneTftClient : IGameClient
         Func<ICancelSignal, string> tokenProvider, Func<Membership?> membershipProvider);
 
     private readonly TftLog log;
-    private readonly ConnectionInfoReader info;
     private readonly Func<int?> findProcess;
     private readonly IAuthProvider auth;
     private readonly BackendFactory createBackend;
@@ -121,12 +21,11 @@ internal sealed class StandaloneTftClient : IGameClient
     private (int, double)? acceptedId;
     private IBackend? backend;
 
-    public StandaloneTftClient(TftLog? log = null, ConnectionInfoReader? info = null,
-        Func<int?>? findProcess = null, IAuthProvider? auth = null, BackendFactory? createBackend = null,
+    public StandaloneTftClient(TftLog? log = null, Func<int?>? findProcess = null,
+        IAuthProvider? auth = null, BackendFactory? createBackend = null,
         Func<string, int?, IChangeWait>? createWait = null)
     {
         this.log = log ?? new TftLog(Folders.TftLog);
-        this.info = info ?? new ConnectionInfoReader(this.log.FilePath);
         this.findProcess = findProcess ?? (() => Native.FindProcess(Executable));
         this.auth = auth ?? new RiotClientAuth();
         this.createBackend = createBackend
@@ -141,7 +40,7 @@ internal sealed class StandaloneTftClient : IGameClient
 
     public string PendingMessage { get; private set; } = "Esperando el cliente de TFT...";
 
-    /// <summary>Estado de la conexión para el diagnóstico: launcher, metadata o connected.</summary>
+    /// <summary>Estado de la conexión para el diagnóstico: launcher, server o connected.</summary>
     public string? PendingReason { get; private set; }
 
     /// <summary>Confirmación para la que ya se intentó un envío.</summary>
@@ -188,13 +87,17 @@ internal sealed class StandaloneTftClient : IGameClient
         }
         if (!auth.Connected && !auth.Connect(cancelled))
             return Waiting("launcher", "Esperando la conexión con Riot Client...");
-        ConnectionInfo? session = ReadInfo();
-        if (session == null)
-            return Waiting("metadata", "Esperando los datos de la sala de TFT...");
-        cancelled.Check();
-        if (auth.Subject != session.Subject)
+        string subject = auth.Subject ?? throw new ClientException(ErrorKind.Auth);
+        // El juego anota su propia cuenta al recibir el estado de su sala.
+        if (log.Membership is { } own && own.Subject != subject)
             throw new ClientException(ErrorKind.Auth);
-        backend ??= createBackend(session.Host, session.Subject, auth.GetToken, () => log.Membership);
+        if (backend == null)
+        {
+            string? server = auth.GetServer(cancelled);
+            if (server == null)
+                return Waiting("server", "Esperando el servidor de TFT en Riot Client...");
+            backend = createBackend(server, subject, auth.GetToken, () => log.Membership);
+        }
         try
         {
             backend.ReadPlayer(cancelled);
@@ -304,7 +207,6 @@ internal sealed class StandaloneTftClient : IGameClient
         processId = current;
         acceptedId = AttemptedId = null;
         PendingReason = null;
-        info.Reset();
     }
 
     private void Poll(ICancelSignal cancelled)
@@ -319,18 +221,6 @@ internal sealed class StandaloneTftClient : IGameClient
             throw new ClientException(ErrorKind.Log);
         }
         cancelled.Check();
-    }
-
-    private ConnectionInfo? ReadInfo()
-    {
-        try
-        {
-            return info.Read();
-        }
-        catch (Exception error) when (SystemErrors.Matches(error))
-        {
-            throw new ClientException(ErrorKind.Log);
-        }
     }
 
     private bool Waiting(string reason, string message)

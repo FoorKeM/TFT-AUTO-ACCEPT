@@ -31,6 +31,9 @@ internal interface IAuthProvider
 
     bool Connect(ICancelSignal cancelled);
 
+    /// <summary>Servidor de TFT de la cuenta, o null si Riot Client todavía no lo tiene.</summary>
+    string? GetServer(ICancelSignal cancelled);
+
     string GetToken(ICancelSignal cancelled);
 
     void Disconnect();
@@ -49,9 +52,12 @@ internal sealed class RiotClientAuth : IAuthProvider
     public const string AuthorizationPath = "/rso-auth/v1/authorization";
     public const string AuthorizationsPath = "/rso-auth/v2/authorizations";
     public const string TftAuthorizationPath = AuthorizationsPath + "/" + ClientId;
+    public const string ServerPath = "/client-config/v2/config/lol.client_settings.league_edge.url";
     public const string CreationBody = "{\"clientId\":\"" + ClientId + "\",\"keepAlive\":false}";
 
     private const int MaxToken = 32768;
+    private static readonly Regex Server = new(
+        @"\Ahttps://(?<host>" + Identity.HostPattern + @")/?\z", RegexOptions.CultureInvariant);
     private static readonly Regex Jwt = new(
         @"\A[A-Za-z0-9_-]+\.(?<payload>[A-Za-z0-9_-]+)\.[A-Za-z0-9_-]+\z", RegexOptions.CultureInvariant);
 
@@ -134,6 +140,21 @@ internal sealed class RiotClientAuth : IAuthProvider
         Subject = null;
         credentials = null;
         session.Close();
+    }
+
+    /// <summary>
+    /// Riot Client ya conoce el servidor de la región de la cuenta. Hasta TFT
+    /// 19.1 se leía del registro del juego, que dejó de escribirlo.
+    /// </summary>
+    public string? GetServer(ICancelSignal cancelled)
+    {
+        HttpReply reply = Request("GET", ServerPath, cancelled, allowMissing: true);
+        if (reply.Status == 404)
+            return null;
+        if (!Json.TryParse(reply.Body, out object? value) || value is not string url
+            || Server.Match(url) is not { Success: true } match)
+            throw new ClientException(ErrorKind.Data);
+        return match.Groups["host"].Value;
     }
 
     /// <summary>Token actual; nunca uno guardado.</summary>

@@ -191,6 +191,27 @@ internal sealed class RiotClientAuthTests : IDisposable
     }
 
     [Test]
+    public void ServerComesFromRiotClientAndMustBeARiotHost()
+    {
+        Identified().Reply(200, $"\"https://{Sample.Host}\"").Reply(200, $"\"https://{Sample.Host}/\"").Reply(404);
+        Assert.True(auth.Connect(signal));
+        Assert.Equal(Sample.Host, auth.GetServer(signal));
+        Assert.Equal(Sample.Host, auth.GetServer(signal));
+        Assert.Equal(null, auth.GetServer(signal));
+        Assert.Equal(Root + RiotClientAuth.ServerPath, session.Calls[1].Url);
+        foreach (string body in new[]
+                 {
+                     $"\"http://{Sample.Host}\"", $"\"https://{Sample.Host}.evil.com\"", $"\"https://evil.com/{Sample.Host}\"",
+                     $"\"https://user@{Sample.Host}\"", $"\"https://{Sample.Host}:444\"", $"\"https://{Sample.Host}\\n\"", "\"\"", "null", "{}", "",
+                 })
+        {
+            session.Reply(200, body);
+            Assert.Fails(ErrorKind.Data, () => auth.GetServer(signal), body);
+        }
+        Assert.Equal(0, Posts);
+    }
+
+    [Test]
     public void StatusesAreClassified()
     {
         foreach ((int status, ErrorKind kind) in new[] { (401, ErrorKind.Auth), (403, ErrorKind.Auth), (500, ErrorKind.Http), (302, ErrorKind.Http) })

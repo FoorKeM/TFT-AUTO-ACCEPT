@@ -13,6 +13,10 @@ internal sealed class FakeAuth : IAuthProvider
 
     public string Account { get; set; } = Sample.Subject;
 
+    public string? Server { get; set; } = Sample.Host;
+
+    public int ServerReads { get; private set; }
+
     public int Connects { get; private set; }
 
     public int Disconnects { get; private set; }
@@ -26,6 +30,12 @@ internal sealed class FakeAuth : IAuthProvider
         cancelled.Check();
         Connects++;
         return Connected = ConnectResult();
+    }
+
+    public string? GetServer(ICancelSignal cancelled)
+    {
+        ServerReads++;
+        return Server;
     }
 
     public string GetToken(ICancelSignal cancelled) => Token(cancelled);
@@ -69,23 +79,6 @@ internal sealed class FakeBackend : IBackend
     public void Close() => Closes++;
 }
 
-internal sealed class FakeInfo : ConnectionInfoReader
-{
-    public FakeInfo() : base("unused")
-    {
-    }
-
-    public ConnectionInfo? Value { get; set; } = new(Sample.Host, Sample.Subject);
-
-    public int Reads { get; private set; }
-
-    public override ConnectionInfo? Read()
-    {
-        Reads++;
-        return Value;
-    }
-}
-
 internal sealed class MemoryLog : TftLog
 {
     public MemoryLog(Func<double> clock, string path = @"C:\unused\TFT.log") : base(path, clock)
@@ -109,7 +102,6 @@ internal sealed class StandaloneTftClientTests
     private readonly MemoryLog log;
     private readonly FakeAuth auth = new();
     private readonly FakeBackend backend = new();
-    private readonly FakeInfo info = new();
     private readonly CancelSignal signal = new();
     private readonly StandaloneTftClient client;
     private Func<ICancelSignal, string>? tokenProvider;
@@ -121,7 +113,7 @@ internal sealed class StandaloneTftClientTests
     {
         log = new MemoryLog(() => Sample.Base + clock.Now);
         Sample.Found(log);
-        client = new StandaloneTftClient(log, info, () => process, auth, (host, subject, token, membership) =>
+        client = new StandaloneTftClient(log, () => process, auth, (host, subject, token, membership) =>
         {
             Assert.Equal((Sample.Host, Sample.Subject), (host, subject));
             tokenProvider = token;
@@ -133,7 +125,7 @@ internal sealed class StandaloneTftClientTests
     }
 
     [Test]
-    public void WaitingDistinguishesLauncherAndMetadataAndLogsEachReasonOnce()
+    public void WaitingDistinguishesLauncherAndServerAndLogsEachReasonOnce()
     {
         client.Disconnect();
         auth.ConnectResult = () => false;
@@ -142,9 +134,9 @@ internal sealed class StandaloneTftClientTests
         Assert.Equal("launcher", client.PendingReason);
         Assert.Equal(1, Logs.Count("launcher"));
         auth.ConnectResult = () => true;
-        info.Value = null;
+        auth.Server = null;
         Assert.False(client.Connect(signal));
-        Assert.Equal("metadata", client.PendingReason);
+        Assert.Equal("server", client.PendingReason);
         Assert.Equal(0, Logs.Count(Sample.Subject) + Logs.Count("opaque-rso-token"));
     }
 
@@ -166,11 +158,10 @@ internal sealed class StandaloneTftClientTests
     {
         var game = new MemoryLog(() => 0) { Phase = Phase.InProgress };
         var idle = new FakeAuth();
-        var playing = new StandaloneTftClient(game, info, () => 9, idle, (_, _, _, _) => throw new AssertionException("HTTP"));
-        int reads = info.Reads;
+        var playing = new StandaloneTftClient(game, () => 9, idle, (_, _, _, _) => throw new AssertionException("HTTP"));
         Assert.True(playing.Connect(signal));
         Assert.Equal(Phase.InProgress, playing.GetPhase(signal));
-        Assert.Equal((0, reads), (idle.Connects, info.Reads));
+        Assert.Equal((0, 0), (idle.Connects, idle.ServerReads));
     }
 
     [Test]
@@ -190,6 +181,7 @@ internal sealed class StandaloneTftClientTests
     public void AnotherAccountIsRejectedBeforeCreatingTheBackend()
     {
         client.Disconnect();
+        log.Membership = new Membership(Sample.Subject, Sample.Party);
         auth.Account = Sample.Other;
         int reads = backend.Reads;
         Assert.Fails(ErrorKind.Auth, () => client.Connect(signal));
@@ -327,7 +319,7 @@ internal sealed class StandaloneTftClientTests
     {
         log.PollEffect = () => throw new UnauthorizedAccessException("secret");
         Assert.False(Assert.Fails(ErrorKind.Log, () => client.GetPhase(signal)).ToString().Contains("secret"));
-        var failing = new StandaloneTftClient(log, info, () => throw new Win32Exception(5), auth);
+        var failing = new StandaloneTftClient(log, () => throw new Win32Exception(5), auth);
         Assert.Fails(ErrorKind.Discovery, () => failing.Connect(signal));
         Assert.False(failing.FastReconnect);
     }
@@ -345,7 +337,7 @@ internal sealed class StandaloneTftClientTests
     {
         using var folder = new TemporaryFolder();
         string? watched = null;
-        StandaloneTftClient Create(string path) => new(new MemoryLog(() => 0, path), info, () => null, auth,
+        StandaloneTftClient Create(string path) => new(new MemoryLog(() => 0, path), () => null, auth,
             createWait: (directory, id) =>
             {
                 Assert.True(id == null);
@@ -367,79 +359,22 @@ internal sealed class StandaloneTftClientTests
         Assert.True(auth.Disconnects >= 1);
         Assert.False(client.Connected || client.BackendReady);
     }
-}
-
-internal sealed class ConnectionInfoReaderTests : IDisposable
-{
-    private readonly TemporaryFolder folder = new();
-
-    private string LogFile => folder.File("TFT.log");
-
-    public void Dispose() => folder.Dispose();
-
-    private static string Request(string operation, string method, string path) =>
-        $"[2026.11.14-17.14.00:000][ 1]RGIOPHttp: UTFTPartiesService::{operation}: Query Start | {method} "
-        + $"https://{Sample.Host}{path} | SessionId: hidden\r\n";
-
-    private static readonly string Content =
-        Request("SetPlayer", "PUT", "/parties-ledge/v1/players/" + Sample.Subject)
-        + Request("SetGameMode", "PUT", $"/parties-ledge/v1/parties/{Sample.Party}/gamemode");
-
-    private ConnectionInfo? Read(string content)
-    {
-        File.WriteAllText(LogFile, content);
-        return new ConnectionInfoReader(LogFile).Read();
-    }
-
-    private static void AssertFound(ConnectionInfo? info) =>
-        Assert.Equal((Sample.Host, Sample.Subject), (info?.Host, info?.Subject));
-
-    [Test]
-    public void OnlyTheOwnPutWithAMatchingRiotHostIsAccepted()
-    {
-        AssertFound(Read(Content));
-        Assert.True(Read(Content.Replace("RGIOPHttp:", "PlayerChat:")) == null);
-        Assert.True(Read(Content.Replace(Sample.Host, Sample.Host + ".evil")) == null);
-        Assert.True(Read(Content.Replace("PUT https://" + Sample.Host + "/parties-ledge/v1/players", "GET https://" + Sample.Host + "/parties-ledge/v1/players")) == null);
-        Assert.True(Read(Request("SetPlayer", "PUT", "/parties-ledge/v1/players/" + Sample.Subject)) == null);
-    }
-
-    [Test]
-    public void DataIsReadIncrementallyAndThenKept()
-    {
-        File.WriteAllText(LogFile, "");
-        var reader = new ConnectionInfoReader(LogFile);
-        Assert.True(reader.Read() == null);
-        File.AppendAllText(LogFile, Content);
-        AssertFound(reader.Read());
-        File.Delete(LogFile);
-        AssertFound(reader.Read());
-    }
-
-    [Test]
-    public void DataAfterTheFirstReadIsFoundByTheNextOne()
-    {
-        File.WriteAllText(LogFile, new string('x', ConnectionInfoReader.MaxBytesPerRead) + "\n" + Content);
-        var reader = new ConnectionInfoReader(LogFile);
-        Assert.True(reader.Read() == null);
-        AssertFound(reader.Read());
-        AssertFound(Read(Content + new string('x', ConnectionInfoReader.MaxBytesPerRead + 10)));
-    }
 
     [Test]
     public void LateStartAcceptsWithTheExistingLogAndLeavesNoFiles()
     {
-        File.WriteAllText(LogFile, Content + Sample.Line("Match found, showing AFK Check Modal") + "\n", new UTF8Encoding(false));
-        var backend = new FakeBackend();
-        var client = new StandaloneTftClient(new TftLog(LogFile, () => Sample.Base), findProcess: () => 123,
-            auth: new FakeAuth(), createBackend: (_, _, _, _) => backend);
-        var signal = new CancelSignal();
-        Assert.True(client.Connect(signal));
-        Assert.True(client.GetReadyCheck(signal)!.Pending);
-        client.Accept(signal);
-        client.Accept(signal);
-        client.Close();
-        Assert.Equal(1, backend.Accepts);
+        using var folder = new TemporaryFolder();
+        string file = folder.File("TFT.log");
+        File.WriteAllText(file, Sample.Line("Match found, showing AFK Check Modal") + "\n", new UTF8Encoding(false));
+        var fresh = new FakeBackend();
+        var late = new StandaloneTftClient(new TftLog(file, () => Sample.Base), findProcess: () => 123,
+            auth: new FakeAuth(), createBackend: (_, _, _, _) => fresh);
+        Assert.True(late.Connect(signal));
+        Assert.True(late.GetReadyCheck(signal)!.Pending);
+        late.Accept(signal);
+        late.Accept(signal);
+        late.Close();
+        Assert.Equal(1, fresh.Accepts);
         Assert.Equal(1, Directory.GetFileSystemEntries(folder.FullPath).Length);
     }
 }

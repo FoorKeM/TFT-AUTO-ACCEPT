@@ -201,8 +201,7 @@ internal sealed class WholeWorkerTests : IDisposable
     public WholeWorkerTests()
     {
         Write("Entering LobbyState[ETFTLobbyState::InGame]");
-        engine = new AcceptEngine(() => new StandaloneTftClient(new TftLog(LogFile, () => Sample.Base + 2), new FakeInfo(),
-            () => game.Id, new FakeAuth(), (_, _, _, _) => backend, (directory, id) =>
+        engine = new AcceptEngine(() => new StandaloneTftClient(new TftLog(LogFile, () => Sample.Base + 2), () => game.Id, new FakeAuth(), (_, _, _, _) => backend, (directory, id) =>
             {
                 var wait = new DirectoryWait(directory, id);
                 waits.Add(wait);

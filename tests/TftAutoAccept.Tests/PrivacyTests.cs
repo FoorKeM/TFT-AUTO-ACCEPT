@@ -13,13 +13,12 @@ internal sealed class ConnectionCheckTests
     private readonly MemoryLog log = new(() => Sample.Base);
     private readonly FakeAuth auth = new();
     private readonly FakeBackend backend = new();
-    private readonly FakeInfo info = new();
     private readonly Diagnostics.Report report = new();
 
     private string Check(double seconds = 5)
     {
         Sample.Found(log);
-        var client = new StandaloneTftClient(log, info, () => 123, auth, (_, _, _, _) => backend);
+        var client = new StandaloneTftClient(log, () => 123, auth, (_, _, _, _) => backend);
         Diagnostics.CheckConnection(report, client, seconds);
         string contents = report.ToString();
         foreach (string secret in new[] { Sample.Subject, Sample.Host, "opaque-rso-token", "FAKE_SECRET" })
@@ -42,10 +41,10 @@ internal sealed class ConnectionCheckTests
     [Test]
     public void MissingDataEndsAtTheDeadlineWithItsReason()
     {
-        info.Value = null;
+        auth.Server = null;
         JsonNode(Check(seconds: 0.3), out Dictionary<string, string> values);
         Assert.Equal("false", values["ok"]);
-        Assert.Equal("\"metadata\"", values["pending_reason"]);
+        Assert.Equal("\"server\"", values["pending_reason"]);
     }
 
     [Test]
