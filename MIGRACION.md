@@ -1,6 +1,6 @@
 # Plan de migración a C#
 
-Rama: `migracion-csharp`. La versión publicada sigue siendo la de Python hasta completar la fase 6.
+Rama: `migracion-csharp`. La versión publicada sigue siendo la de Python hasta completar la fase 7.
 
 ## Objetivo
 
@@ -32,11 +32,11 @@ Un solo EXE pequeño para Windows 10/11 x64, sin instalar nada, sin extraer arch
 | `http_client.py` | `HttpsSession.cs` |
 | `riot_auth.py` | `RiotClientAuth.cs` |
 | `tft_backend.py` | `TftBackendClient.cs` |
-| `tft_log.py` | `TftLog.cs`, `GameWait.cs` |
+| `tft_log.py` | `TftLog.cs` |
 | `windows_process.py` | `Native.cs`, `DirectoryWait.cs` |
 | `standalone_tft.py` | `StandaloneTftClient.cs` |
 | Trabajador de `TFT AUTO-ACCEPT.py` | `AcceptEngine.cs` |
-| Ventana y bandeja | `MainForm.cs`, `CloseDialog.cs`, `StatusIcons.cs` |
+| Ventana y bandeja | `MainForm.cs`, `CloseDialog.cs`, `StatusIcons.cs`, `SingleInstance.cs` |
 | `runtime_check.py`, `ui_check.py` | `Diagnostics.cs` |
 | `tests/` | `tests/TftAutoAccept.Tests` |
 
@@ -53,6 +53,25 @@ Cada fase termina con sus pruebas aprobadas.
 5. **EXE:** diagnósticos en un escritorio aislado, procesos residuales, consumo, privacidad y conexión real de solo lectura.
 6. **Prueba real:** práctica de Tictoco (cola 1220) con el usuario, y después otro PC.
 7. **Cambio definitivo:** retirar Python, actualizar `build.ps1`, el workflow, README y AGENTS, y publicar la versión nueva. Los releases anteriores se conservan.
+
+## Estado (1 de enero de 2027)
+
+Fases 1 a 4 terminadas. De la 5 falta la conexión completa de solo lectura con TFT abierto en la sala. Las fases 6 y 7 están pendientes.
+
+| | Python 1.0.18 | C# |
+| --- | --- | --- |
+| EXE | 12,6 MB | 0,1 MB |
+| Procesos | 2 | 1 |
+| Apertura | 1,1 s | 0,5 a 0,7 s |
+| Memoria en uso / privada | 59 / 24,5 MB | 37 / 24 MB |
+| CPU en cola o en partida | menos del 1 % de un núcleo | sin consumo medible en 8 s |
+
+Las cifras de Python son de diciembre de 2026 en el mismo equipo. Las de C# usan un cliente simulado.
+
+- 144 pruebas y 13 comprobaciones del EXE: `build-csharp.ps1`.
+- Con la sesión real, solo lectura: detectó una partida en curso sin conectar con Riot y leyó la autorización de TFT de Riot Client.
+- No se ha enviado ninguna aceptación real con esta versión.
+- Sin comprobar: escalado de pantalla al 125 % o 150 % y otro PC.
 
 ## Criterios para sustituir la versión Python
 
