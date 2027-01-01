@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>TFT AUTO-ACCEPT</AssemblyName>
+    <RootNamespace>TftAutoAccept</RootNamespace>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- Versión del release (la calcula el workflow) o la base del archivo VERSION. -->
+    <Version>$(TFT_AUTO_ACCEPT_VERSION)</Version>
+    <Version Condition="'$(Version)' == ''">$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)..\..\VERSION').Trim())</Version>
+    <Company>TFT AUTO-ACCEPT</Company>
+    <Product>TFT AUTO-ACCEPT</Product>
+    <AssemblyTitle>TFT AUTO-ACCEPT</AssemblyTitle>
+    <NeutralLanguage>es</NeutralLanguage>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+    <InternalsVisibleTo Include="TftAutoAccept.Tests" />
+  </ItemGroup>
+
+</Project>
